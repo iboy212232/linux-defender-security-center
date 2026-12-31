@@ -8,6 +8,8 @@ import socket
 import subprocess
 import time
 
+from panel_ui.linux import DATABASE, clamd_binary
+
 READ = 32 * 1024**2
 WRITE = 8 * 1024**2
 
@@ -52,7 +54,7 @@ def limits(group, device):
 
 
 @contextmanager
-def engine(root, scratch, extra="", runtime="22min", bind=None, database="/var/lib/clamav"):
+def engine(root, scratch, extra="", runtime="22min", bind=None, database=DATABASE):
     disk, device = disk_for(root)
     unit = "clamav-lab-" + secrets.token_hex(6) + ".service"
     config = root / "clamd.conf"
@@ -67,7 +69,7 @@ def engine(root, scratch, extra="", runtime="22min", bind=None, database="/var/l
         # Silnik kończy pracę razem z jednostką procesu monitora, także po SIGKILL.
         properties += [f"BindsTo={bind}", f"After={bind}"]
     command("systemd-run", "--user", "--collect", "--quiet", "--unit", unit,
-            *["--property=" + p for p in properties], "/usr/bin/clamd", "-F", "-c", str(config))
+            *["--property=" + p for p in properties], clamd_binary(), "-F", "-c", str(config))
     try:
         relative = command("systemctl", "--user", "show", unit, "-p", "ControlGroup", "--value")
         if not relative.endswith("/" + unit):

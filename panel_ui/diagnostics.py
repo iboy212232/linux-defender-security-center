@@ -7,7 +7,9 @@ import stat
 import time
 from enum import IntEnum
 
-from PyQt6.QtCore import QObject, QProcess, QTimer, pyqtSignal
+from PyQt6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, pyqtSignal
+
+from . import linux, updates
 
 DB_STALE = 3 * 86400  # baza daily starsza niż 3 dni: freshclam nie działa albo silnik jej nie wczytał
 # Silnik ma 100 s na utworzenie gniazda.
@@ -284,26 +286,31 @@ class Checks(QObject):
     def start(self):
         if self.jobs:
             return
-        self.read(0, ["dnf", "check-update", "-q"])
-        self.read(1, ["journalctl", "-q", "-u", "sshd", "--since", "-7d", "--no-pager",
+        if updates.COMMAND:
+            self.read(0, updates.COMMAND)
+        else:
+            self.values[0] = False
+        self.read(1, ["journalctl", "-q", "-u", linux.SSH, "--since", "-7d", "--no-pager",
                       "-g", "Failed password|Invalid user|authentication failure"])
 
     def read(self, index, cmd):
         proc = QProcess(self)
         self.jobs.append(proc)
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert("LC_ALL", "C")
+        proc.setProcessEnvironment(env)
         proc.setStandardInputFile(QProcess.nullDevice())
 
         def finish(code, status):
             value = False
             # journalctl -g zwraca 1 także przy braku dopasowań. Błąd odczytu ma komunikat.
             stderr = bytes(proc.readAllStandardError()).strip()
-            success = code in (0, 100) if index == 0 else code in (0, 1) and not stderr
-            if status == QProcess.ExitStatus.NormalExit and success:
-                value = bytes(proc.readAllStandardOutput()).decode(errors="replace").splitlines()
+            if status == QProcess.ExitStatus.NormalExit:
+                output = bytes(proc.readAllStandardOutput()).decode(errors="replace")
                 if index == 0:
-                    value = [line for line in value if re.fullmatch(r"\S+\.\S+\s+\S+\s+\S+", line)]
-                    if code == 100 and not value:
-                        value = False
+                    value = updates.parse(cmd[0], code, output, stderr.decode(errors="replace"))
+                elif code in (0, 1) and not stderr:
+                    value = output.splitlines()
             self.values[index] = value
             self.jobs.remove(proc)
             proc.deleteLater()

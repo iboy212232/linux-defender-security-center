@@ -14,6 +14,7 @@ from pathlib import Path
 
 from PyQt6.QtCore import QThread
 
+from .linux import DATABASE, clamd_binary
 from .scan import FileChanged, LimitExceeded, clean_cache, digest_fd, direct_scan, matches, prepare_cache, scan_identity
 
 
@@ -53,7 +54,7 @@ def engine(settings, stop):
         conf.write_text(f"""LocalSocket {address}
 LocalSocketMode 600
 TemporaryDirectory {unpack}
-DatabaseDirectory /var/lib/clamav
+DatabaseDirectory {DATABASE}
 MaxThreads {settings.workers}
 MaxQueue 40
 ReadTimeout {settings.seconds + 120}
@@ -67,7 +68,7 @@ AlertEncrypted yes
 SelfCheck 0
 """)
         with tempfile.TemporaryFile(dir=tmp) as log:
-            proc = subprocess.Popen(["clamd", "--foreground", "-c", str(conf)], cwd=tmp,
+            proc = subprocess.Popen([clamd_binary(), "--foreground", "-c", str(conf)], cwd=tmp,
                                     stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
             try:
                 try:

@@ -82,6 +82,8 @@ package_for() {
         apt-get:getenforce) echo selinux-utils ;;
         pacman:python3|pacman:python3-libs) echo python ;;
         pacman:PyQt6) echo python-pyqt6 qt6-svg ;;
+        pacman:checkupdates) echo pacman-contrib ;;
+        pacman:fakeroot) echo fakeroot ;;
         pacman:opensnitch-ui) echo opensnitch ;;
         pacman:ss) echo iproute2 ;;
         pacman:getenforce|zypper:opensnitchd|zypper:opensnitch-ui) return 0 ;;
@@ -164,19 +166,24 @@ detect_dependencies() {
     else
         missing+=(python3-libs PyQt6)
     fi
+    if [[ $manager == pacman ]]; then
+        for cmd in checkupdates fakeroot; do
+            command -v "$cmd" >/dev/null || optional+=("$cmd")
+        done
+    fi
+    if [[ $manager == dnf || -e /sys/fs/selinux/enforce ]] && ! command -v getenforce >/dev/null; then
+        optional+=(getenforce)
+    fi
     for cmd in clamd clamdscan freshclam clamonacc systemctl systemd-run journalctl \
                pkexec setfacl setpriv flock findmnt lsblk firewall-cmd opensnitchd opensnitch-ui \
-               ss getenforce smartctl; do
-        command -v "$cmd" >/dev/null || [[ $manager == apt-get && -x /usr/sbin/$cmd ]] || optional+=("$cmd")
+               ss smartctl; do
+        command -v "$cmd" >/dev/null || [[ -x /usr/sbin/$cmd && ! -L /usr/sbin ]] || optional+=("$cmd")
     done
 }
 
 check_dependencies() {
     local manager="" install_cmd=()
     detect_manager
-    if [[ $manager != dnf ]]; then
-        echo "Panel jest dostosowany do Fedory. Aktualizacje przez DNF, usługi i konfiguracja clamd mogą nie działać." >&2
-    fi
     local mode=${1:-check} required_tools=() optional_tools=()
     detect_dependencies required_tools optional_tools
     if (( ${#required_tools[@]} )); then

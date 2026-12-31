@@ -26,7 +26,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from PyQt6.QtCore import QSize, Qt, QObject, QLockFile, QProcess, QThread, QTimer, QTime, pyqtSignal
-from PyQt6.QtGui import QFont, QFontMetrics
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPalette
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QScrollArea, QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QListWidget,
@@ -39,7 +39,8 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from experimental import ai_settings
-from panel_ui.admin import APPLY, ENABLE_MT, ONACC_START, RULES
+from panel_ui import linux, updates
+from panel_ui.admin import APPLY, ONACC_START, RULES, socket_script
 from panel_ui.diagnostics import (Checks, Level, check_level, monitor_details, monitor_summary, monitor_text, scope_text,
                                   service_label, services_level, ssh_row, summary)
 from panel_ui.icons import icon
@@ -53,8 +54,7 @@ from panel_ui.theme import apply_theme
 from panel_ui.widgets import (PageStack, PanelTabs, TabPage, SpeedChart, add_fields, current_only, disclosure, fold_widget, fit_columns, follow_current, make_dialog, plain_label)
 
 QUARANTINE = "/var/quarantine"
-CONF = "/etc/clamd.d/scan.conf"
-BACKUPS = "/etc/clamd.d/backups"
+CONF, BACKUPS = linux.CONF, linux.BACKUPS
 # Trwała jednostka z „zainstaluj.sh autostart on”. Gdy istnieje, systemd-run z tą nazwą by się nie udał.
 MONITOR_UNIT_FILE = Path.home() / ".config/systemd/user" / MONITOR_UNIT
 PANEL_AUTOSTART = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "autostart/clamav-panel-background.desktop"
@@ -423,7 +423,7 @@ class Probe(QThread):
         if data is None:
             return
         data["version"] = version()
-        data["mode"] = run("getenforce") or "brak"
+        data["mode"] = linux.security_mode(run)
         data["df"] = run("df", "-h", "--output=target,size,used,pcent", "-x", "tmpfs", "-x", "devtmpfs",
                          "-x", "efivarfs", "-x", "squashfs", "-x", "overlay")
         ready, data["threads"], data["active"], data["pid"] = daemon_status()
@@ -469,10 +469,10 @@ COMPARE_SIZE = 420
 
 
 def local_socket():
-    match = re.search(r"^LocalSocket[ \t]+(\S+)", Path(CONF).read_text(), re.M)
-    if not match:
+    address = linux.option("LocalSocket", None, CONF)
+    if not address:
         raise OSError("Brak LocalSocket w konfiguracji clamd.")
-    return match[1]
+    return address
 
 
 class DirectJob(QObject):
@@ -1135,7 +1135,7 @@ class Panel(QWidget):
         self.next_unresolved_notice = 0.0
         self.tiles, self.updates, self.ssh_fail, self.alerted = {}, None, None, set()
         self.info_status, self.info_note = {}, {}
-        for key, title in (("upd", "Aktualizacje"), ("sel", "SELinux"), ("disk", "Dysk"), ("ssh", "Logowania SSH")):
+        for key, title in (("upd", "Aktualizacje"), ("sel", linux.MAC), ("disk", "Dysk"), ("ssh", "Logowania SSH")):
             page, edit, lay = self.info_page(key, title)
             self.tiles[key] = (self.add_tile(page, title, key), edit)
             if key == "disk":
@@ -1414,7 +1414,7 @@ class Panel(QWidget):
             lay.addWidget(note)
             lay.addStretch()
             return page, note, lay
-        heading = QLabel({"disk": "Wykorzystanie miejsca", "upd": "Dostępne aktualizacje (DNF)", "ssh": "Nieudane logowania z ostatnich 7 dni"}[key])
+        heading = QLabel({"disk": "Wykorzystanie miejsca", "upd": f"Dostępne aktualizacje ({linux.MANAGER or 'brak menedżera'})", "ssh": "Nieudane logowania z ostatnich 7 dni"}[key])
         heading.setObjectName("section")
         lay.addWidget(heading)
         columns = {"upd": ("Pakiet", "Wersja", "Repozytorium"), "disk": ("Punkt montowania", "Rozmiar", "Zajęte", "Użycie"),
@@ -1532,8 +1532,13 @@ class Panel(QWidget):
         sel = {"Enforcing": Level.OK, "Disabled": Level.ERROR, "Permissive": Level.ERROR}.get(mode, Level.UNKNOWN)
         sel_text = {"Enforcing": "Reguły aktywne (Enforcing)", "Permissive": "Tylko rejestracja (Permissive)",
                     "Disabled": "Wyłączony (Disabled)"}.get(mode, "Brak danych")
-        self.set_tile("sel", "SELinux", sel_text,
-                      "Administrator może sprawdzić ostatnie odmowy dostępu poleceniem sudo ausearch -m avc -ts recent.", sel)
+        if linux.USE_APPARMOR:
+            sel = {"Enabled": Level.OK, "Disabled": Level.ERROR}.get(mode, Level.UNKNOWN)
+            sel_text = {"Enabled": "Moduł aktywny", "Disabled": "Moduł wyłączony"}.get(mode, "Brak danych")
+            note = "Stan modułu jądra nie potwierdza wymuszania profili. Sprawdź profile poleceniem sudo aa-status."
+        else:
+            note = "Administrator może sprawdzić ostatnie odmowy dostępu poleceniem sudo ausearch -m avc -ts recent."
+        self.set_tile("sel", linux.MAC, sel_text, note, sel)
         df = self.status["df"]
         disks = [m.groups() for m in re.finditer(r"^(\S.*?)\s+(\S+)\s+(\S+)\s+(\d+)%$", df, re.M)]
         worst = max((int(d[3]) for d in disks), default=0)
@@ -1546,23 +1551,29 @@ class Panel(QWidget):
                       "" if disks else "Nie udało się odczytać zajętości dysku.",
                       disk, [[t, size, used, int(pct)] for t, size, used, pct in disks])
         u = self.updates
+        if u is False:
+            update_note = "Nie udało się sprawdzić aktualizacji." if updates.COMMAND else "Nie rozpoznano menedżera pakietów."
+        elif u is None:
+            update_note = "Sprawdzam…"
+        else:
+            update_note = ("Według lokalnego indeksu pakietów. " if updates.CACHED else "")
+            update_note += f"Aktualizacja: {updates.UPGRADE}" if u or updates.CACHED else "Brak aktualizacji."
         self.set_tile("upd", "Aktualizacje",
                       "Sprawdzam…" if u is None else "Nie udało się sprawdzić" if u is False
-                      else f"{len(u)} do zainstalowania" if u else "System aktualny",
-                      "Sprawdzam…" if u is None else "Nie udało się uruchomić dnf check-update." if u is False
-                      else "Zainstaluj: sudo dnf upgrade" if u else "Brak aktualizacji.",
-                      check_level(u), [line.split()[:3] for line in u or []])
+                      else f"{len(u)} do zainstalowania" if u else "Brak w indeksie" if updates.CACHED else "System aktualny",
+                      update_note, check_level(u), [line.split(maxsplit=2) for line in u or []])
         f = self.ssh_fail
-        sshd = self.status["sshd"]
+        sshd = self.status[linux.SSH]
         ssh = max(check_level(f), Level.UNKNOWN if sshd is None else Level.OK)
         self.set_tile("ssh", "Logowania SSH",
                       "Sprawdzam…" if f is None else "Nie udało się odczytać dziennika" if f is False
                       else (f"Nieudane próby (7 dni): {len(f)}" if f else "Brak nieudanych prób") + ("" if sshd else ", brak statusu SSH" if sshd is None else ", SSH wyłączony"),
                       "Sprawdzam…" if f is None else "Brak dostępu do dziennika (grupa systemd-journal / wheel)." if f is False
-                      else f"sshd: {service_label(sshd)}" + (" • pokazano ostatnie 50" if len(f) > 50 else ""),
+                      else f"{linux.SSH}: {service_label(sshd)}" + (" • pokazano ostatnie 50" if len(f) > 50 else ""),
                       ssh, [ssh_row(line) for line in (f or [])[-50:][::-1]])
         return [
-            (sel, "Brak danych o SELinux" if sel == Level.UNKNOWN else "SELinux poza trybem Enforcing"),
+            (sel, f"Brak danych o {linux.MAC}" if sel == Level.UNKNOWN else
+             "AppArmor wyłączony" if linux.USE_APPARMOR else "SELinux poza trybem Enforcing"),
             (disk, "Brak danych o dysku" if not disks else "Mało miejsca na dysku"),
             (check_level(u), "Sprawdzam aktualizacje" if u is None else "Brak danych o aktualizacjach"),
             (ssh, "Brak statusu SSH" if sshd is None else
@@ -1872,7 +1883,7 @@ class Panel(QWidget):
         self.legacy_toggle.setText({True: "Zatrzymaj clamonacc", False: "Uruchom clamonacc"}.get(
             on, "Brak statusu clamonacc"))
         label = {"enabled": "włączony", "disabled": "wyłączony"}.get(auto, "brak danych")
-        self.legacy_info.setText(f"clamonacc — {service_label(on)}    •    Autostart — {label}\n"
+        self.legacy_info.setText(f"{ONACC} — {service_label(on)}    •    Autostart — {label}\n"
                                  "Start i autostart są zablokowane przy AlertExceedsMax.")
         self.toggle.setEnabled(running is not None and self.monitor_command is None)
         self.toggle.setText({True: "Zatrzymaj monitor", False: "Uruchom monitor"}.get(
@@ -1893,7 +1904,7 @@ class Panel(QWidget):
         self.monitor_files.setVisible(bool(unresolved))
         configured = monitor_exclusions(state.get("root") or "/home")
         self.monitor_scope.setText(scope_text(state, current, *(configured or (None, None))))
-        parts = {"Silnik systemowy": data["clamd@scan"], "Aktualizacje": data["clamav-freshclam"]}
+        parts = {"Silnik systemowy": data[linux.DAEMON], "Aktualizacje": data[linux.FRESH]}
         if unresolved and "Skany bez werdyktu" in title:
             label = f"Monitor • Skany bez werdyktu: {unresolved}"
             timeouts = state.get("unresolved_causes", {}).get("timeout", 0)
@@ -2339,7 +2350,7 @@ class Panel(QWidget):
                 QMessageBox.warning(self, "Ochrona w tle", err or "Nie udało się (anulowano?).")
             self.refresh_header()
         if unit == ONACC and action in prompts:
-            self.root(["sh", "-c", ONACC_START, "_", action], done)
+            self.root(["bash", "-c", ONACC_START, "_", action], done)
         else:
             self.root(["systemctl", action, unit], done)
 
@@ -2535,7 +2546,7 @@ class Panel(QWidget):
 
         proc.finished.connect(finish)
         proc.errorOccurred.connect(lambda e: finish(-1, None) if e == QProcess.ProcessError.FailedToStart else None)
-        proc.start("pkexec", ["sh", "-c", APPLY, "_", "threads", str(target)])
+        proc.start("pkexec", ["bash", "-c", APPLY, "_", "threads", str(target)])
 
     def save_profile(self):
         self.saved_index = self.profile.currentIndex()
@@ -2664,7 +2675,7 @@ class Panel(QWidget):
         self.enable_btn.clicked.connect(self.enable_multithread)
         engine_row.addWidget(self.enable_btn)
         self.setup_profiles()
-        self.profile.setToolTip("Wybór profilu zmienia MaxThreads w scan.conf. Wymaga hasła i restartu ClamAV.")
+        self.profile.setToolTip("Wybór profilu zmienia MaxThreads w konfiguracji clamd. Wymaga hasła i restartu ClamAV.")
         engine_row.addWidget(self.profile)
         self.sync_btn = QPushButton("Ustaw limit")
         self.sync_btn.clicked.connect(lambda: self.sync_profile())
@@ -2788,7 +2799,9 @@ class Panel(QWidget):
         self.tick = QTimer(self)
         self.tick.timeout.connect(self.render_progress)
         self.scan_out = QPlainTextEdit(readOnly=True)
-        self.scan_out.setStyleSheet(f"QPlainTextEdit {{ placeholder-text-color: {self.muted}; }}")
+        palette = self.scan_out.palette()
+        palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(self.muted))
+        self.scan_out.setPalette(palette)
         self.scan_out.setPlaceholderText("Tu zobaczysz postęp i wyniki. Skanowanie nie usuwa plików.")
         self.scan_out.setMinimumHeight(78)
         l.addWidget(self.scan_out)
@@ -2814,6 +2827,7 @@ class Panel(QWidget):
         self.engine.setText(f"Limit wątków ClamAV • {limit or 'brak danych'}" if mt else
                             "ClamAV • jeden wątek")
         self.enable_btn.setVisible(not mt and bool(shutil.which("setfacl")))
+        self.enable_btn.setToolTip(f"Usługa {linux.DAEMON}, konfiguracja {CONF}")
 
     def show_recommendation(self):
         if not self.multithread:
@@ -2825,10 +2839,15 @@ class Panel(QWidget):
         self.bench_status.setText(text)
 
     def enable_multithread(self):
+        try:
+            script = socket_script(local_socket())
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Gniazdo clamd", str(exc))
+            return
         self.enable_btn.setEnabled(False)
         p = self.admin_process()
         p.finished.connect(lambda code, _s, p=p: self.enable_done(code, bytes(p.readAllStandardError()).decode(errors="replace")))
-        p.start("pkexec", ["sh", "-c", ENABLE_MT, "_", os.environ.get("USER", "")])
+        p.start("pkexec", ["bash", "-c", script, "_", os.environ.get("USER", "")])
 
     def enable_done(self, code, err):
         self.enable_btn.setEnabled(True)
@@ -3911,6 +3930,7 @@ class Panel(QWidget):
     # ---------- wykrycia ----------
     def build_detections(self):
         self._journal_process = None
+        self.root_origin = {}
         self.origin = {}
         page, layout = self.tab_page()
         row = QHBoxLayout()
@@ -4035,6 +4055,7 @@ class Panel(QWidget):
     def _apply_detections(self, out):
         # JSON zamiast tekstu: granice wpisów są pewne, nazwa pliku z nową linią nie podrobi kolejnej linii dziennika
         seen = {}  # clamonacc loguje to samo wykrycie kilka razy
+        self.root_origin = {}
         self.origin = {}  # nazwa w kwarantannie -> skąd plik pochodzi (tylko z katalogu domowego, bez znaków sterujących)
         home = str(Path.home()) + "/"
         for line in out.splitlines():
@@ -4045,9 +4066,10 @@ class Panel(QWidget):
                 continue
             if not isinstance(msg, str) or re.search(r"[\x00-\x1f\x7f]", msg):
                 continue
-            m = re.fullmatch(r"(/.+): moved to '/var/quarantine/([^/]+)'", msg)
-            if m and m[1].startswith(home) and os.path.basename(m[1]) == m[2]:
-                self.origin[m[2]] = m[1]
+            m = re.fullmatch(r"(/.+): moved to '/(var|root)/quarantine/([^/]+)'", msg)
+            if m and m[1].startswith(home) and os.path.basename(m[1]) == m[3]:
+                origins = self.root_origin if m[2] == "root" else self.origin
+                origins[m[3]] = m[1]
             m = re.fullmatch(r"(.+): (.+) FOUND", msg)
             if m and not m[2].startswith("Heuristics.Limits.Exceeded"):
                 seen[(m[1], m[2])] = datetime.fromtimestamp(us / 1e6).strftime("%Y-%m-%d %H:%M:%S")
@@ -4156,7 +4178,7 @@ class Panel(QWidget):
         self.apply_status.setText("Czekam na hasło / restartuję silnik (do ~30 s)…")
         p = self.admin_process()
         p.finished.connect(lambda code, _s, p=p: self.apply_done(code, bytes(p.readAllStandardError()).decode(errors="replace")))
-        p.start("pkexec", ["sh", "-c", APPLY, "_", mode, arg, *extra])
+        p.start("pkexec", ["bash", "-c", APPLY, "_", mode, arg, *extra])
 
     def apply_done(self, code, err):
         self.excl_tab.setEnabled(True)

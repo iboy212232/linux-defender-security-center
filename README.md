@@ -1,6 +1,6 @@
 # Panel bezpieczeństwa
 
-Panel bezpieczeństwa dla Fedory pokazuje stan ochrony w oknie i w zasobniku. W widoku „Przegląd” znajdziesz też ostatni ukończony skan i skrót do historii. W wąskim oknie menu zwija się do ikon. Po najechaniu na ikonę zobaczysz nazwę modułu.
+Panel bezpieczeństwa dla Linuksa pokazuje stan ochrony w oknie i w zasobniku. W widoku „Przegląd” znajdziesz też ostatni ukończony skan i skrót do historii. W wąskim oknie menu zwija się do ikon. Po najechaniu na ikonę zobaczysz nazwę modułu.
 
 - **Trwa sprawdzanie** oznacza, że panel czeka na wyniki kontroli lub pierwszy raport monitora.
 - **Niepełne dane o bezpieczeństwie** pojawiają się, gdy brakuje informacji, np. z dziennika SSH albo z kontroli aktualizacji.
@@ -8,7 +8,7 @@ Panel bezpieczeństwa dla Fedory pokazuje stan ochrony w oknie i w zasobniku. W 
 - **Wszystko w porządku** oznacza, że kontrole zwróciły wyniki i panel nie widzi problemu z ochroną. Dostępne aktualizacje i liczba prób logowania są pokazywane oddzielnie.
 
 Kliknięcie wiersza lub ikony otwiera stronę modułu. Przycisk X chowa okno do zasobnika, jeśli jest dostępny.
-Gdy pojawi się nowy problem (ClamAV, zapora, OpenSnitch, SELinux, miejsce na dysku), zasobnik pokazuje powiadomienie; kliknięcie otwiera panel. Ten sam problem nie powtarza się co 5 s, wróci dopiero po naprawie i nowej awarii. Wykrycia wirusów zgłasza osobno usługa `clamav-notify`.
+Gdy pojawi się nowy problem (ClamAV, zapora, OpenSnitch, SELinux lub AppArmor, miejsce na dysku), zasobnik pokazuje powiadomienie; kliknięcie otwiera panel. Ten sam problem nie powtarza się co 5 s, wróci dopiero po naprawie i nowej awarii. Wykrycia wirusów zgłasza osobno usługa `clamav-notify`.
 
 ## Kafelki
 - **Ochrona przed wirusami** (ClamAV): stan ochrony, skany (szybki/pełny/przyrostowy, wielowątkowy przez clamd),
@@ -19,10 +19,10 @@ kwarantanna, wykrycia, wykluczenia skanów ręcznych z kopiami zapasowymi i roll
     więc „Wczytaj reguły” i każda zmiana pytają o hasło (jedno na akcję). Daemon sam wczytuje zmiany. Okienka „pozwolić na połączenie?” zostają w `opensnitch-ui`.
   - *Nasłuchujące porty*: TCP bez adresów lokalnych, z nazwą programu (`ss -tlnp`; cudze procesy bez nazwy).
   Kafelek jest czerwony, gdy firewalld albo OpenSnitch nie działa.
-- **Aktualizacje**: liczba i lista pakietów z `dnf check-update` (w tle co 30 min, pierwsze sprawdzenie może potrwać, gdy dnf odświeża metadane). Nie robi się czerwony.
-- **SELinux**: tryb z `getenforce`; czerwony, gdy nie `Enforcing`. Odmowy AVC widzi tylko root.
+- **Aktualizacje**. Co 30 minut panel sprawdza pakiety przy użyciu menedżera dystrybucji. Podaje polecenie do samodzielnej aktualizacji. Nie instaluje pakietów w tle.
+- **SELinux lub AppArmor**. Panel sprawdza tryb SELinux lub stan modułu jądra AppArmor. Aktywny moduł AppArmor nie oznacza, że każdy proces ma wymuszony profil. Profile sprawdzisz przez `sudo aa-status`.
 - **Dysk**: zajętość systemów plików (`df`); czerwony od 90%. Przycisk „Sprawdź stan dysków SMART” pyta o hasło (`smartctl`).
-- **Logowania SSH**: nieudane próby z ostatnich 7 dni z dziennika sshd (wymaga czytania dziennika: grupa wheel lub systemd-journal).
+- **Logowania SSH**: nieudane próby z ostatnich 7 dni z dziennika usługi `ssh` lub `sshd` (wymaga dostępu do dziennika systemowego).
 
 Kolejny kafelek to `add_tile(...)` w `Panel.__init__` plus odświeżanie jego tekstu w `refresh_summary`.
 
@@ -58,14 +58,16 @@ Polecenie `./zainstaluj.sh check` tylko sprawdza dostępność narzędzi i impor
 
 Instalator wybiera menedżer pakietów na podstawie `/etc/os-release` lub `/usr/lib/os-release`.
 
-| Rodzina dystrybucji | Menedżer pakietów |
-| --- | --- |
-| Fedora i pochodne RHEL | DNF |
-| Debian, Ubuntu, Linux Mint | APT (`apt-get`) |
-| Arch Linux, Manjaro | Pacman |
-| openSUSE | Zypper |
+| Rodzina dystrybucji | Kontrola pakietów | Typowa konfiguracja clamd |
+| --- | --- | --- |
+| Fedora, systemy z rodziny RHEL | `dnf check-update` | `/etc/clamd.d/scan.conf` |
+| Debian, Ubuntu, Linux Mint | `apt list --upgradable` | `/etc/clamav/clamd.conf` |
+| Arch Linux, Manjaro | `checkupdates` lub `pacman -Qu` | `/etc/clamav/clamd.conf` |
+| openSUSE | `zypper list-updates` | `/etc/clamd.conf` |
 
-**Ograniczenia poza Fedorą.** Obsługa menedżera pakietów dotyczy instalacji zależności. Panel nadal sprawdza aktualizacje przez DNF i korzysta z konfiguracji Fedory, w tym z `clamd@scan` oraz `/etc/clamd.d/scan.conf`. Na innych dystrybucjach status usług, monitor i funkcje administracyjne mogą działać nieprawidłowo. W nieznanym systemie instalator pozostawia dobór pakietów użytkownikowi.
+Panel wybiera istniejący plik konfiguracji spośród powyższych ścieżek, z pierwszeństwem dla ustawień dystrybucji. Sprawdza nazwy jednostek systemd, odczytuje `LocalSocket` i `DatabaseDirectory` oraz szuka `clamd` także w `/usr/sbin`. Po zmianie konfiguracji usług uruchom panel ponownie.
+
+APT, Zypper i zapasowe polecenie `pacman -Qu` korzystają z lokalnych indeksów. Nieaktualny indeks może pominąć nowe wydania. Na Arch Linux narzędzie `checkupdates` z pakietu `pacman-contrib` korzysta z osobnej bazy i wymaga `fakeroot`. Gdy brakuje któregoś z tych narzędzi, panel używa `pacman -Qu`. Na openSUSE Tumbleweed panel podpowiada `zypper dup`, a na Leap `zypper update`.
 
 Uruchom `./zainstaluj.sh install` bez `sudo`. Przed instalacją brakujących **wymaganych** pakietów skrypt wyświetli ich listę i zapyta o zgodę. Wpisz `tak` lub `t`, aby uruchomić menedżer pakietów przez `sudo` z automatycznym zatwierdzeniem transakcji. System może poprosić o hasło. Enter, odmowa lub brak odpowiedzi pomijają instalację pakietów. Skrypt ponownie sprawdzi zależności i zatrzyma się przed zapisaniem panelu, jeśli nadal brakuje wymaganych narzędzi.
 
@@ -73,12 +75,18 @@ Polecenie `./zainstaluj.sh install-deps` uzupełnia same zależności. Pyta osob
 
 Do uruchomienia i podstawowego skanowania wymagane są Bash, Python 3.10 lub nowszy z sqlite3 i PyQt6 (w tym QtSvg i QtNetwork), `clamscan`, `nice`, `ionice` i standardowe narzędzia systemowe.
 
-Do dodatkowych funkcji służą clamd (clamd@scan), clamdscan, freshclam, clamonacc (ochrona w tle), systemd, pkexec, setfacl, setpriv, flock, findmnt i lsblk.
+Do dodatkowych funkcji służą clamd (usługa `clamd@scan`, `clamav-daemon` lub `clamd`), clamdscan, freshclam, clamonacc (ochrona w tle), systemd, pkexec, setfacl, setpriv, flock, findmnt i lsblk.
 Do kafelka sieci: firewalld (`firewall-cmd`), opensnitch (usługa `opensnitch`, `opensnitch-ui`), `ss` (iproute).
-Do pozostałych kafelków: dnf, `getenforce`, `smartctl` (smartmontools), `journalctl`.
-Do listy kwarantanny: `sudo setfacl -m u:$USER:rx /var/quarantine`.
-Pliki ustawień systemowych (override clamonacc z --fdpass --move=/var/quarantine, wpisy OnAccess* w /etc/clamd.d/scan.conf)
+Do pozostałych kafelków: menedżer pakietów dystrybucji, `getenforce` dla SELinux, `smartctl` (smartmontools), `journalctl`.
+Kwarantanna systemowa obsługuje `/var/quarantine` i `/root/quarantine`. Przycisk **Wczytaj z uprawnieniami administratora** odczytuje nazwy plików z obu katalogów przez pkexec na żądanie. Zwykłe odświeżanie czyta tylko `/var/quarantine` z uprawnieniami użytkownika.
+Pliki ustawień systemowych (override clamonacc z --fdpass --move=/var/quarantine, wpisy OnAccess* w konfiguracji clamd)
 trzeba mieć ustawione osobno, panel ich nie tworzy (poza trybem wielowątkowym i wykluczeniami).
+
+### Sprawdzenie po instalacji
+
+Wykonaj `./zainstaluj.sh status`, a następnie `~/.local/bin/clamav-panel --selftest`. Test uruchamia interfejs i odczytuje lokalne statusy. Wersja bez działającego serwera wyświetlania wymaga `QT_QPA_PLATFORM=offscreen`. Do skanowania potrzebna jest lokalna baza sygnatur ClamAV.
+
+Gdy panel nie może połączyć się z gniazdem clamd, do skanów ręcznych używa `clamscan`. Monitor użytkownika wymaga sesji systemd, cgroup v2 z delegacją limitów i lokalnego dysku. Polityki AppArmor lub SELinux mogą ograniczać dostęp prywatnego procesu clamd do plików. Zarządzanie regułami sieciowymi dotyczy firewalld i OpenSnitch. Panel nie zmienia konfiguracji UFW.
 
 ## Przywracanie i fałszywe alarmy
 
@@ -114,7 +122,7 @@ W trybie wielowątkowym (clamdscan lub gniazdo Unix) plik, który zniknął po w
 Skan zmian sprawdza katalog domowy od początku ostatniego udanego skanu tego katalogu, całego systemu lub zmian. Wystarczy skan katalogu domowego. Gdy brakuje zapisanej daty, panel szuka w historii ukończonego skanu katalogu domowego. Błąd skanera, anulowanie i pusta lista nie przesuwają tej daty. Pliki, które przekroczyły limity analizy, nie są błędem skanu: panel podaje ich liczbę jako „bez werdyktu”, a ścieżki zapisuje w raporcie. Taki skan nie przesuwa daty skanu zmian, więc kolejny skan zmian sprawdzi je ponownie. Po zmianie uprawnień, usunięciu wykluczenia lub aktualizacji sygnatur warto wykonać pełny skan.
 
 ## Profile wydajności i benchmark
-Wybierz **Ochrona przed wirusami → Ustawienia → Wydajność** i ustaw profil. Do tych samych ustawień prowadzi przycisk **Wydajność** na karcie skanowania. Oszczędny uruchamia do 2 klientów clamdscan, Zrównoważony do 6, Wydajny do 10, Maksymalny do 14. Automatyczny używa najlepszego wyniku ostatniego ukończonego benchmarku, a przed pierwszym testem używa 6 klientów. Mały skan może potrzebować mniej procesów. Wybranie profilu ustawia również globalny limit MaxThreads w /etc/clamd.d/scan.conf. Priorytet jednowątkowego clamscan i benchmark znajdziesz w **Ustawienia → Wydajność**. Przycisk „Wydajność” na karcie skanu otwiera tę samą stronę.
+Wybierz **Ochrona przed wirusami → Ustawienia → Wydajność** i ustaw profil. Do tych samych ustawień prowadzi przycisk **Wydajność** na karcie skanowania. Oszczędny uruchamia do 2 klientów clamdscan, Zrównoważony do 6, Wydajny do 10, Maksymalny do 14. Automatyczny używa najlepszego wyniku ostatniego ukończonego benchmarku, a przed pierwszym testem używa 6 klientów. Mały skan może potrzebować mniej procesów. Wybranie profilu ustawia również globalny limit MaxThreads w konfiguracji clamd. Priorytet jednowątkowego clamscan i benchmark znajdziesz w **Ustawienia → Wydajność**. Przycisk „Wydajność” na karcie skanu otwiera tę samą stronę.
 
 W zakładce **Wydajność** rozwiń **Metoda skanowania i testy wydajności** i wybierz **Uruchom test**, gdy komputer nie jest obciążony. Po rozgrzewce panel porównuje 2, 4, 6, 8, 10 i 14 klientów w trzech rundach o różnej kolejności. Każda próba wykorzystuje 840 nowych plików tekstowych w prywatnym katalogu w /tmp (około 24 MiB). Mierzony jest czas pracy klientów i skanera, bez generowania próbki. Wynik w plikach/s nie przewiduje czasu skanowania archiwów ani innych dysków.
 
@@ -150,7 +158,7 @@ W **Ustawienia → Wydajność** opcja „Ponawiaj analizę po przekroczeniu lim
 | 1 | 10 min | 17 | 10 |
 | 2 | 30 min | 32 | 8 |
 
-Każda runda uruchamia dodatkowy proces `clamd` na koncie użytkownika z prywatnym gniazdem i bazą z `/var/lib/clamav`. Panel nie zmienia konfiguracji ani nie restartuje ochrony systemowej. Obie rundy mają limity 100 000 plików wewnętrznych, 512 MiB na plik i 1800 MiB na analizę. Nadal obowiązuje limit 100 MiB przy tworzeniu początkowej listy. Dodatkowy silnik potrzebuje pamięci RAM na sygnatury i miejsca w `/var/tmp` na analizę archiwów. Jeśli nie uda się go uruchomić, panel poda przyczynę i zachowa nierozstrzygnięte wyniki.
+Każda runda uruchamia dodatkowy proces `clamd` na koncie użytkownika z prywatnym gniazdem i bazą z katalogu skonfigurowanego w clamd (domyślnie `/var/lib/clamav`). Panel nie zmienia konfiguracji ani nie restartuje ochrony systemowej. Obie rundy mają limity 100 000 plików wewnętrznych, 512 MiB na plik i 1800 MiB na analizę. Nadal obowiązuje limit 100 MiB przy tworzeniu początkowej listy. Dodatkowy silnik potrzebuje pamięci RAM na sygnatury i miejsca w `/var/tmp` na analizę archiwów. Jeśli nie uda się go uruchomić, panel poda przyczynę i zachowa nierozstrzygnięte wyniki.
 
 Na karcie **Skan** widać numer i postęp rundy, limit czasu, aktywne zadania, liczbę wyników OK, zapisów do pamięci oraz plików bez werdyktu. Limity zadań i pauza w trybie wielowątkowym dotyczą przydzielania następnych plików. Anulowanie zatrzymuje dodatkowy silnik. W historii i eksporcie jest podsumowanie obu rund oraz lista uzyskanych wyników OK.
 
@@ -221,6 +229,6 @@ Tryb adaptacyjny używa odczytów z /proc, /sys, loginctl i opcjonalnego gamemod
 
 Monitor podaje liczbę luk według przyczyny w bieżącej rejestracji katalogów. Rozróżnia odmowę dostępu, inne urządzenie, ścieżkę niebędącą katalogiem i błąd dowiązania. Liczniki nie zawierają ścieżek. Starsze wersje raportowały wyłącznie sumę, więc panel nie przypisuje im przyczyny.
 
-Przycisk w nagłówku uruchamia albo zatrzymuje systemową usługę `clamav-clamonacc` bez zmiany autostartu. Uruchomienie wymaga potwierdzenia, korzysta z konfiguracji systemowej i nie ma limitu czasu. Zakładka **Ochrona** pokazuje autostart, stan osobnej próby i ostatni pomiar. Włączenie autostartu jest dostępne tylko dla działającej usługi. Zatrzymanie usługi nie wyłącza autostartu. Aktywna usługa sama w sobie nie potwierdza blokowania.
+Przycisk w nagłówku uruchamia albo zatrzymuje systemową usługę `clamav-clamonacc` lub `clamonacc` bez zmiany autostartu. Uruchomienie wymaga potwierdzenia, korzysta z konfiguracji systemowej i nie ma limitu czasu. Zakładka **Ochrona** pokazuje autostart, stan osobnej próby i ostatni pomiar. Włączenie autostartu jest dostępne tylko dla działającej usługi. Zatrzymanie usługi nie wyłącza autostartu. Aktywna usługa sama w sobie nie potwierdza blokowania.
 
-Włączenie wielowątkowości restartuje wyłącznie silnik. Przy błędzie panel wycofuje zmianę pliku gniazda. Po zmianie scan.conf panel używa try-restart tylko dla działającego monitora. Ręczna lista katalogów nie jest potrzebna do nowych prób.
+Włączenie wielowątkowości restartuje wyłącznie silnik. Przy błędzie panel wycofuje zmianę pliku gniazda. Po zmianie konfiguracji clamd panel używa try-restart tylko dla działającego monitora. Ręczna lista katalogów nie jest potrzebna do nowych prób.

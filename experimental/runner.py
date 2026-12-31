@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 
+from panel_ui import linux
 from . import detections
 from .gate import ClamdEngine
 from .monitor import TIMEOUT_RETRIES, Monitor, Session, write_private, write_status
@@ -27,7 +28,7 @@ UNIT = "clamav-panel-monitor.service"
 RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
 STATUS = RUNTIME / "clamav-panel/monitor.json"
 EXCLUDE = Path.home() / ".config/clamav-panel/monitor-wykluczenia"
-CONF = Path("/etc/clamd.d/scan.conf")
+CONF = Path(linux.CONF)
 PUBLISH_EVERY = 5
 ENGINE_EVERY = 60
 MAX_FILE = 1024**3
@@ -215,7 +216,7 @@ def main():
     os.umask(0o077)
     lock = single(args.status)  # noqa: F841 — trzymana do końca procesu
     from .home import plan
-    from .engine import connect_at, engine
+    from .engine import engine
     budget = plan()["budget"]
     if not budget:
         raise RuntimeError("Brak zapasu obserwacji inotify")

@@ -1,11 +1,22 @@
 """Skrypty administracyjne uruchamiane przez pkexec."""
+import re
+
+from . import linux
+
+
+def system_script(script):
+    # Do skryptu administratora trafiają wyłącznie nazwy z listy lokalnych profili.
+    return (script.replace("@DAEMON@", linux.DAEMON).replace("@ONACC@", linux.ONACC)
+            .replace("@CONFIG@", linux.CONF).replace("@BACKUPS@", linux.BACKUPS))
+
+
 # Włączenie skanu wielowątkowego: tylko Twój użytkownik (ACL) i root łączą się z gniazdem clamd, tryb 660
 # zamiast 666 (po każdym starcie silnika). To nowy plik w systemd – cofnięcie = usunięcie pliku.
-ENABLE_MT = r'''
+ENABLE_MT = system_script(r'''
 set -e
 case "$1" in ""|*[!a-z0-9_-]*) exit 2;; esac
-d=${CLAM_DROPIN:-/etc/systemd/system/clamd@scan.service.d}
-bk=${CLAM_BK:-/etc/clamd.d/backups}
+d=${CLAM_DROPIN:-/etc/systemd/system/@DAEMON@.service.d}
+bk=${CLAM_BK:-@BACKUPS@}
 mkdir -p "$d" "$bk"
 exec 9>"$bk/.panel.lock"
 flock -n 9 || exit 2
@@ -15,25 +26,34 @@ backup=$(mktemp -d "$bk/socket.XXXXXXXX")
 if [ -e "$file" ]; then cp -p "$file" "$backup/original"; fi
 tmp=$(mktemp "$d/.panel.XXXXXXXX")
 trap 'rm -f -- "$tmp"' EXIT
-printf '[Service]\nExecStartPost=-/usr/bin/setfacl -m u:%s:x /run/clamd.scan\nExecStartPost=-/usr/bin/chmod 660 /run/clamd.scan/clamd.sock\nExecStartPost=-/usr/bin/setfacl -m u:%s:rw /run/clamd.scan/clamd.sock\n' "$1" "$1" > "$tmp"
+printf '[Service]\nExecStartPost=-/usr/bin/setfacl -m u:%s:x @SOCKET_DIR@\nExecStartPost=-/usr/bin/chmod 660 @SOCKET@\nExecStartPost=-/usr/bin/setfacl -m u:%s:rw @SOCKET@\n' "$1" "$1" > "$tmp"
 chmod 644 "$tmp"
 mv -f "$tmp" "$file"
-if systemctl daemon-reload && systemctl restart clamd@scan; then exit 0; fi
+if systemctl daemon-reload && systemctl restart @DAEMON@; then exit 0; fi
 if [ -f "$backup/original" ]; then
   cp -p "$backup/original" "$file"
 else
   rm -f -- "$file"
 fi
-systemctl daemon-reload && systemctl restart clamd@scan || echo "Sprawdź stan silnika po wycofaniu." >&2
+systemctl daemon-reload && systemctl restart @DAEMON@ || echo "Sprawdź stan silnika po wycofaniu." >&2
 echo "Cofnięto zmianę ustawień gniazda." >&2
 exit 1
-'''
+''')
+
+# Do jednostki systemowej nie kopiuj dowolnego tekstu z konfiguracji.
+def socket_script(address):
+    if address.startswith("/var/run/"):
+        address = address[4:]
+    if not re.fullmatch(r"/run/(?:clamav|clamd|clamd[.]scan)/[A-Za-z0-9_-]+(?:[.](?:sock|ctl))?", address):
+        raise ValueError("Niestandardowe gniazdo clamd. Skonfiguruj dostęp do niego w systemie.")
+    return ENABLE_MT.replace("@SOCKET_DIR@", address.rsplit("/", 1)[0]).replace("@SOCKET@", address)
+
 
 # Przywrócenie z kwarantanny: skrót pliku trafia na listę dozwolonych (.fp, tylko ten jeden plik, w całym systemie),
 # clamd przeładowuje bazy (bez restartu usług), dopiero potem plik wraca na miejsce. OnAccessExcludePath nie pomaga:
 # clamonacc w trybie OnAccessMountPath go ignoruje. Cofnięcie: usuń linię z panel-allow.fp i `clamdscan --reload`.
 # $1 = miejsce docelowe (z dziennika – niezaufane), $2 = plik w kwarantannie, $3 = uid użytkownika.
-RESTORE = r'''
+RESTORE = system_script(r'''
 set -e
 dst=$1; src=$2; uid=$3
 case "$dst$src" in *$'\n'*) exit 2;; esac
@@ -46,7 +66,7 @@ FP=/var/lib/clamav/panel-allow.fp
 h=$(sha256sum -- "$src" | cut -d' ' -f1); sz=$(stat -c %s -- "$src")
 exec 9>/run/clamav-panel-restore.lock
 flock -w 5 9 || { echo "Trwa inne przywracanie." >&2; exit 1; }
-reload() { clamdscan --reload --config-file=/etc/clamd.d/scan.conf > /dev/null; }
+reload() { clamdscan --reload --config-file=@CONFIG@ > /dev/null; }
 rollback() {
   if [ "$previous" = missing ]; then
     rm -f -- "$FP"
@@ -66,7 +86,7 @@ chmod 644 "$FP"
 reload
 ok=; for i in $(seq 30); do
   sleep 2
-  if clamdscan --fdpass --no-summary --config-file=/etc/clamd.d/scan.conf "$src" > /dev/null 2>&1; then ok=1; break; fi
+  if clamdscan --fdpass --no-summary --config-file=@CONFIG@ "$src" > /dev/null 2>&1; then ok=1; break; fi
 done
 [ -n "$ok" ] || { echo "clamd nie przeładował listy w 60 s – plik zostaje w kwarantannie." >&2; exit 1; }
 # zapis z uprawnieniami użytkownika (nie roota): podmienione dowiązania nie dadzą nic ponad to, co i tak może;
@@ -75,13 +95,13 @@ setpriv --reuid="$uid" --regid="$gid" --clear-groups sh -c 'umask 077; set -C; c
   || { echo "Nie udało się zapisać pliku na dawnym miejscu (istnieje już lub brak uprawnień)." >&2; exit 2; }
 trap - EXIT HUP INT TERM
 rm -f -- "$src"
-'''
+''')
 
 # Zmiana konfiguracji (uruchamiana jako root przez pkexec = hasło). Zawsze robi kopię przed zmianą;
 # jeśli po restarcie usługi nie wstaną, sama wraca do poprzedniej wersji.
-APPLY = r'''
+APPLY = system_script(r'''
 set -e
-CONF=${CLAM_CONF:-/etc/clamd.d/scan.conf}; BK=${CLAM_BK:-/etc/clamd.d/backups}
+CONF=${CLAM_CONF:-@CONFIG@}; BK=${CLAM_BK:-@BACKUPS@}
 mode=$1; arg=$2
 case "$arg" in *$'\n'*) echo "Niedozwolony znak w ścieżce." >&2; exit 2;; esac
 if [ "$mode" = rollback ]; then
@@ -122,7 +142,7 @@ case "$mode" in
           print "OnAccessMaxThreads " (n-1)
         } else if (count) print original
       }
-    ' "$cur" > "$new" || { echo "Sprawdź Include i OnAccessMaxThreads w scan.conf." >&2; exit 2; }
+    ' "$cur" > "$new" || { echo "Sprawdź Include i OnAccessMaxThreads w konfiguracji clamd." >&2; exit 2; }
     ;;
   add) cp "$CONF" "$new"; printf '# clamav-panel: manual OnAccessExcludePath %s\n' "$arg" >> "$new";;
   del) grep -vxF -e "OnAccessExcludePath $arg" -e "# clamav-panel: manual OnAccessExcludePath $arg" "$CONF" > "$new" || [ "$?" = 1 ];;
@@ -133,24 +153,24 @@ case "$mode" in
     awk -v on="$arg" '$1 == "Include" { exit 2 } $1 == "AlertExceedsMax" { next }
          /^# clamav-panel: limity jako brak werdyktu$/ { next } { print }
          END { if (on == "on") { print "# clamav-panel: limity jako brak werdyktu"; print "AlertExceedsMax yes" } }' \
-      "$cur" > "$new" || { echo "Sprawdź Include w scan.conf." >&2; exit 2; }
+      "$cur" > "$new" || { echo "Sprawdź Include w konfiguracji clamd." >&2; exit 2; }
     ;;
   *) exit 2;;
 esac
 # Ochrona w tle blokuje i przenosi (--move) wykrycia: z AlertExceedsMax trafiałby tam każdy duży plik.
 if grep -Eqi '^[[:space:]]*AlertExceedsMax[[:space:]]+(yes|true|1)' "$new" &&
-   { systemctl is-active --quiet clamav-clamonacc || systemctl is-enabled --quiet clamav-clamonacc; }; then
+   { systemctl is-active --quiet @ONACC@ || systemctl is-enabled --quiet @ONACC@; }; then
   echo "AlertExceedsMax nie może działać razem z ochroną w tle (blokowałaby i przenosiła duże pliki)." >&2
   exit 2
 fi
 restart_checked() {
-  systemctl restart clamd@scan || return 1
+  systemctl restart @DAEMON@ || return 1
   clamdscan --config-file="$CONF" --ping=5:1 >/dev/null || return 1
-  systemctl is-active --quiet clamd@scan || return 1
+  systemctl is-active --quiet @DAEMON@ || return 1
   # try-restart nigdy nie uruchamia zatrzymanego monitora.
-  if systemctl is-active --quiet clamav-clamonacc; then
-    systemctl try-restart clamav-clamonacc || return 1
-    systemctl is-active --quiet clamav-clamonacc || return 1
+  if systemctl is-active --quiet @ONACC@; then
+    systemctl try-restart @ONACC@ || return 1
+    systemctl is-active --quiet @ONACC@ || return 1
   fi
 }
 if [ "$mode" = threads ]; then
@@ -172,15 +192,16 @@ else
   echo "Nie udało się potwierdzić przywrócenia ochrony. Sprawdź stan usług ClamAV." >&2
 fi
 exit 1
-'''
+''')
 
 
 # Start lub autostart ochrony w tle: ochrona blokuje i przenosi (--move), więc przy AlertExceedsMax
 # trafiałby tam każdy duży plik. Sprawdzenie pod tą samą blokadą, co zmiany konfiguracji.
-ONACC_START = r'''
+ONACC_START = system_script(r'''
 set -e
-CONF=${CLAM_CONF:-/etc/clamd.d/scan.conf}; BK=${CLAM_BK:-/etc/clamd.d/backups}
+CONF=${CLAM_CONF:-@CONFIG@}; BK=${CLAM_BK:-@BACKUPS@}
 case "$1" in start|enable) ;; *) exit 2;; esac
+[ -r "$CONF" ] || { echo "Brak pliku $CONF." >&2; exit 2; }
 mkdir -p "$BK"
 exec 9>"$BK/.panel.lock"
 flock -n 9 || { echo "Trwa zmiana konfiguracji." >&2; exit 2; }
@@ -188,8 +209,8 @@ if grep -Eqi '^[[:space:]]*AlertExceedsMax[[:space:]]+(yes|true|1)' "$CONF"; the
   echo "Najpierw wyłącz AlertExceedsMax: ochrona w tle blokowałaby i przenosiła duże pliki." >&2
   exit 2
 fi
-systemctl "$1" clamav-clamonacc
-'''
+systemctl "$1" @ONACC@
+''')
 
 
 # Reguły OpenSnitch są 0600 root:root – czytamy i zmieniamy je jednym wywołaniem pkexec (jedno hasło na akcję).

@@ -6,10 +6,10 @@ import sys
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
-ONACC = "clamav-clamonacc"
+from .linux import DAEMON, FRESH, ONACC, OSN, SSH
+
 TRIAL = "clamav-panel-trial"
 MONITOR_UNIT = "clamav-panel-monitor.service"
-OSN = "opensnitch"
 
 
 def monitor_autostart(unit):
@@ -101,10 +101,17 @@ def is_active(unit, user=False):
 
 def service_status(project, interrupted):
     data = {}
-    for unit in (ONACC, "clamd@scan", "clamav-freshclam", OSN, "firewalld", "sshd"):
+    for unit in (ONACC, DAEMON, FRESH, OSN, "firewalld", SSH):
         if interrupted():
             return
         data[unit] = is_active(unit)
+    if data[FRESH] is not True:
+        for timer in ("clamav-freshclam-once.timer", "freshclam.timer", "clamav-freshclam.timer"):
+            if is_active(timer):
+                data[FRESH] = True
+                break
+    if data[SSH] is not True and is_active(SSH + ".socket"):
+        data[SSH] = True
     data["autostart"] = run("systemctl", "is-enabled", ONACC)
     data["trial"] = is_active(TRIAL)
     data["new_monitor"] = (is_active(MONITOR_UNIT, user=True)

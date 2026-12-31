@@ -1,4 +1,5 @@
 """Obsługa obu kwarantann w osobnym widoku."""
+import json
 import os
 import subprocess
 
@@ -16,6 +17,24 @@ from PyQt6.QtWidgets import (
 
 from .admin import RESTORE
 
+ROOT_STORE = "/root/quarantine"
+LIST_SYSTEM = """
+import json, os, stat
+rows = []
+for directory in ("/var/quarantine", "/root/quarantine"):
+    try:
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        continue
+    try:
+        for name in sorted(os.listdir(fd)):
+            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                rows.append([directory, name])
+    finally:
+        os.close(fd)
+print(json.dumps(rows))
+"""
 RESTORE_DIR = os.path.expanduser("~/.cache/przywrocone")
 
 
@@ -31,7 +50,13 @@ class QuarantinePage(QWidget):
         l.setSpacing(12)
         system = QLabel("Kwarantanna systemowa ClamAV")
         system.setObjectName("section")
-        l.addWidget(system)
+        heading = QHBoxLayout()
+        heading.addWidget(system, 1)
+        load = QPushButton("Wczytaj z uprawnieniami administratora")
+        load.setToolTip("Odczytaj nazwy plików z /var/quarantine i /root/quarantine przez pkexec.")
+        load.clicked.connect(self.load_system)
+        heading.addWidget(load)
+        l.addLayout(heading)
         self.qlist = QListWidget()
         l.addWidget(self.qlist)
         row = QHBoxLayout()
@@ -106,43 +131,71 @@ class QuarantinePage(QWidget):
             QMessageBox.warning(self, "Błąd", str(exc))
         self.refresh_user_quarantine()
 
+    def load_system(self):
+        self.panel.setEnabled(False)
+        proc = self.panel.admin_process()
+
+        def finished(code, _status):
+            self.panel.setEnabled(True)
+            if code in (126, 127):
+                return
+            try:
+                if code:
+                    raise ValueError("Nie można odczytać kwarantanny systemowej.")
+                self.show_system(json.loads(bytes(proc.readAllStandardOutput())))
+            except (ValueError, TypeError) as error:
+                QMessageBox.warning(self, "Kwarantanna", str(error))
+
+        proc.finished.connect(finished)
+        proc.start("pkexec", ["/usr/bin/python3", "-I", "-c", LIST_SYSTEM])
+
+    def show_system(self, rows):
+        self.qlist.clear()
+        for directory, name in rows:
+            if directory not in (self.system_store, ROOT_STORE) or name in ("", ".", "..") or "/" in name:
+                continue
+            path = os.path.join(directory, name)
+            item = QListWidgetItem("".join(c if c.isprintable() else "?" for c in path))
+            item.setData(Qt.ItemDataRole.UserRole, path)
+            self.qlist.addItem(item)
+        if not self.qlist.count():
+            self.qlist.addItem("(brak plików w odczytanych katalogach)")
+
     def refresh_quarantine(self):
         self.refresh_user_quarantine()
         self.qlist.clear()
         try:
-            for n in sorted(os.listdir(self.system_store)):
-                self.qlist.addItem(n)
-            if not self.qlist.count():
-                self.qlist.addItem("(kwarantanna jest pusta)")
-        except FileNotFoundError:
-            self.qlist.addItem("Brak katalogu kwarantanny.")
+            with os.scandir(self.system_store) as entries:
+                self.show_system(sorted((self.system_store, e.name) for e in entries if e.is_file(follow_symlinks=False)))
         except OSError:
-            self.qlist.addItem("Brak dostępu do /var/quarantine – wykonaj raz: "
-                               "sudo setfacl -m u:$USER:rx /var/quarantine")
+            self.qlist.addItem("Brak dostępu do /var/quarantine lub brak katalogu. Użyj odczytu administratora.")
 
     def selected(self):
         it = self.qlist.currentItem()
-        return it.text() if it and os.path.exists(os.path.join(self.system_store, it.text())) else None
+        return it.data(Qt.ItemDataRole.UserRole) if it else None
 
     def restore(self):
-        name = self.selected()
-        if not name or not self.panel.excl_tab.isEnabled():
+        src = self.selected()
+        if not src or not self.panel.excl_tab.isEnabled():
             return
-        dst = self.panel.origin.get(name)
+        directory, name = os.path.split(src)
+        origins = self.panel.root_origin if directory == ROOT_STORE else self.panel.origin
+        dst = origins.get(name)
         back = bool(dst and os.path.isdir(os.path.dirname(dst)) and not os.path.lexists(dst))
         where = (f"na dawne miejsce\n{dst}\ni dopisany do listy dozwolonych (wszystkie identyczne kopie w systemie), "
                  "żeby nie trafił znowu do kwarantanny (do ~1 min, bez restartu usług)") if back else f"do\n{RESTORE_DIR}"
-        if QMessageBox.question(
-            self, "Przywrócić?",
-            f"{name}\n\nTo plik uznany za wirusa. Zostanie odłożony {where}.\n"
+        if not self.panel.ask_plain(
+            "Przywrócić?",
+            f"{src}\n\nTo plik uznany za wirusa. Zostanie odłożony {where}.\n"
             "Przywracaj tylko, jeśli jesteś pewien, że to fałszywy alarm.",
-        ) != QMessageBox.StandardButton.Yes:
+        ):
             return
         if back:
             self.panel.excl_tab.setEnabled(False)  # blokada podwójnego kliknięcia
             p = self.panel.admin_process()
             p.finished.connect(lambda code, _s, p=p: self.restore_done(code, bytes(p.readAllStandardError()).decode(errors="replace")))
-            p.start("pkexec", ["sh", "-c", RESTORE, "_", dst, os.path.join(self.system_store, name), str(os.getuid())])
+            script = RESTORE.replace("/var/quarantine", ROOT_STORE) if directory == ROOT_STORE else RESTORE
+            p.start("pkexec", ["bash", "-c", script, "_", dst, src, str(os.getuid())])
             return
         try:
             os.makedirs(RESTORE_DIR, mode=0o700, exist_ok=True)
@@ -164,7 +217,7 @@ class QuarantinePage(QWidget):
 [ -f "$1" ] && [ ! -L "$1" ] || exit 2
 setpriv --reuid="$3" --regid="$4" --clear-groups sh -c 'umask 077; set -C; cat > "$1"' _ "$2" < "$1"
 rm -- "$1" """
-        self.panel.root(["sh", "-c", copy, "_", os.path.join(self.system_store, name),
+        self.panel.root(["sh", "-c", copy, "_", src,
                    os.path.join(RESTORE_DIR, name), str(os.getuid()), str(os.getgid())], done)
 
     def restore_done(self, code, err):
@@ -176,14 +229,14 @@ rm -- "$1" """
         self.refresh_quarantine()
 
     def delete(self):
-        name = self.selected()
-        if not name:
+        src = self.selected()
+        if not src:
             return
-        if QMessageBox.question(self, "Usunąć?", f"Usunąć na stałe:\n{name}") != QMessageBox.StandardButton.Yes:
+        if not self.panel.ask_plain("Usunąć?", f"Usunąć na stałe:\n{src}"):
             return
 
         def done(ok, err):
             if not ok:
                 QMessageBox.warning(self, "Błąd", err)
             self.refresh_quarantine()
-        self.panel.root(["rm", "--", os.path.join(self.system_store, name)], done)
+        self.panel.root(["rm", "--", src], done)
