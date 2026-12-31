@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from experimental import ai_settings
 from .ai_logs import other_records, reference_keys, snapshot
 from .widgets import TabPage, add_fields, fit_columns, make_dialog, plain_label
 
@@ -103,6 +104,9 @@ def find_moved(roots, files):
 
 def after_reviews(reports):
     """Odejmij wyłącznie trafienia tej samej wersji pliku zweryfikowane później."""
+    if not ai_settings.enabled():
+        yield from reports
+        return
     reviewed = {}
     for report in reports:
         lines = report.get("detections") or []
@@ -175,6 +179,8 @@ class ScanHistory:
 
     def reviewed_log(self, line, references=None):
         """Skrót, rekordy do dodatkowego skanu, ctime oraz rodzaj weryfikacji."""
+        if not ai_settings.enabled():
+            return None
         try:
             if references is not None:
                 from experimental.detections import SIGNATURE
@@ -244,7 +250,7 @@ class ScanHistory:
             db.execute("BEGIN")
             last, count = db.execute("SELECT (SELECT max(id) FROM scans), (SELECT count(*) FROM scans)").fetchone()
             info = self.path.stat()
-            key = last, count, info.st_ino, info.st_mtime_ns
+            key = last, count, info.st_ino, info.st_mtime_ns, ai_settings.enabled()
             if key == self._summary_key:
                 attempt, newest, reports = self._summary
                 # Pliki mogą zniknąć bez zmiany historii: regułę liczymy przy każdym odczycie.

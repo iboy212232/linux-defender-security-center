@@ -38,6 +38,7 @@ from PyQt6.QtWidgets import (
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from experimental import ai_settings
 from panel_ui.admin import APPLY, ENABLE_MT, ONACC_START, RULES
 from panel_ui.diagnostics import (Checks, Level, check_level, monitor_details, monitor_summary, monitor_text, scope_text,
                                   service_label, services_level, ssh_row, summary)
@@ -170,6 +171,8 @@ def quarantine_module():
 
 def ai_log_note(line):
     """Podpowiedź przy wyniku skanu. Nie zmienia werdyktu, licznika ani kwarantanny."""
+    if not ai_settings.enabled():
+        return ""
     path, _, verdict = line.rpartition(": ")
     if not (PROJECT / "experimental/detections.py").is_file():
         return ""
@@ -1205,6 +1208,16 @@ class Panel(QWidget):
         self.panel_auto.setChecked(PANEL_AUTOSTART.is_file())
         self.panel_auto.clicked.connect(self.toggle_panel_autostart)
         layout.addWidget(self.panel_auto)
+        self.ai_logs = QCheckBox("Weryfikuj fałszywe alarmy w dziennikach AI (opcjonalnie)")
+        self.ai_logs.setChecked(ai_settings.enabled())
+        self.ai_logs.clicked.connect(self.toggle_ai_logs)
+        self.scan_buttons.append(self.ai_logs)
+        layout.addWidget(self.ai_logs)
+        hint = plain_label("Po wykryciu znanej sygnatury panel i monitor mogą lokalnie czytać rozmowy "
+                           "Claude Code i Codex oraz wyciszać powtórne alarmy. "
+                           "ClamAV skanuje pliki także przy wyłączonej opcji.", "hint")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
         self.protection_info = QLabel()
         self.protection_info.setWordWrap(True)
         layout.addWidget(self.protection_info)
@@ -2207,6 +2220,13 @@ class Panel(QWidget):
         if not manual:
             self.new_quarantine.setChecked(False)
         self.new_quarantine.setEnabled(idle and manual)
+
+    def toggle_ai_logs(self, enabled):
+        try:
+            ai_settings.set_enabled(enabled)
+        except OSError as error:
+            self.ai_logs.setChecked(ai_settings.enabled())
+            QMessageBox.warning(self, "Dzienniki AI", f"Nie udało się zapisać ustawienia. {error}")
 
     def toggle_panel_autostart(self, enabled):
         try:
@@ -3760,7 +3780,7 @@ class Panel(QWidget):
             return self.start_retry()
         if self.changed_paths and not self.cancelled and not self.fatal:
             return self.start_changed()
-        if self.log_checks and not self.cancelled and not self.fatal:
+        if self.log_checks and not self.cancelled and not self.fatal and ai_settings.enabled():
             return self.check_ai_logs()
         self.messages.extend(f"{path.decode(errors='replace')}: {self.limit_reasons[index]}"
                              for index, path in self.limit_indices.items())

@@ -9,6 +9,7 @@ import sqlite3
 import stat
 import time
 
+from . import ai_settings
 from .monitor import version as identity
 from .quarantine import private
 
@@ -71,7 +72,7 @@ def blocks(fd, start, end):
 
 
 def session_file(path, signature, info):
-    if signature != SIGNATURE or info.st_uid != os.getuid() or info.st_mode & 0o133:
+    if signature != SIGNATURE or info.st_uid != os.getuid() or info.st_mode & 0o133 or not ai_settings.enabled():
         return False
     full = Path("/home") / os.fsdecode(b"/".join(path))
     if full.is_relative_to(SESSION):
@@ -156,7 +157,7 @@ def remember(directory, version, path, fd, signature, *, scan=None):
                 result = conversation(directory, fd, info, scope, scan)
                 if version() != generation:
                     return "", False
-                if result:
+                if result and ai_settings.enabled():
                     key, context = result
                     note = CONTEXT_NOTE
             if key is None and size <= LIMIT:
