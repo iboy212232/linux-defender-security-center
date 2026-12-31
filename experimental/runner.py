@@ -234,7 +234,10 @@ def main():
         # a 2 wątki × MaxScanSize 1 GiB + baza w trakcie przeładowania (~2 GB) przekroczyłyby 3 GB.
         with tempfile.TemporaryDirectory(prefix="monitor-", dir=cache) as temp:
             with engine(Path(temp), temp, "AlertExceedsMax yes\n" + LIMITS, runtime="infinity",
-                        bind=args.bind) as (connector, _group):
+                        bind=args.bind) as (connector, group):
+                runner.scope["missing_controllers"] = [
+                    key for key in ("cpu", "memory", "io") if not (group / f"{key}.max").is_file()
+                ]
                 adapter = ClamdEngine(connector)
                 runner.version = adapter.version
                 review = partial(detections.review, cache / "alerts", adapter.version, scan=adapter.scan)

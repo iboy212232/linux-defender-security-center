@@ -40,7 +40,7 @@ GAP_KEYS = {errno.EACCES: "gap_access", errno.EXDEV: "gap_device",
 STATUS_FIELDS = (*GAP_KEYS.values(), "invocation", "observing", "watched_dirs", "coverage", "coverage_gaps", "events_lost",
                  "lost_reasons", "unresolved_scans", "pending", "deferred", "assigned", "found", "muted",
                  "limits_exceeded", "unresolved_causes", "excluded", "quarantined", "quarantine_failed", "aborted", "error",
-                 "db_time", "db_unknown", "engine_unreachable", "root", "exclusions", "exclusions_digest")
+                 "db_time", "db_unknown", "engine_unreachable", "missing_controllers", "root", "exclusions", "exclusions_digest")
 
 
 def write_status(path, state, **extra):

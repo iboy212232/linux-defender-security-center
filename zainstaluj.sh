@@ -89,6 +89,8 @@ package_for() {
         pacman:getenforce|zypper:opensnitchd|zypper:opensnitch-ui) return 0 ;;
         zypper:PyQt6) echo python3-qt6 ;;
         zypper:python3-libs) echo python3-base ;;
+        zypper:pkexec) echo pkexec ;;
+        zypper:findmnt|zypper:lsblk) echo util-linux-systemd ;;
         zypper:ss) echo iproute2 ;;
         zypper:getenforce) echo libselinux-tools ;;
         dnf:ionice|dnf:flock|dnf:findmnt) echo util-linux-core ;;
@@ -102,12 +104,13 @@ package_for() {
         *:find|*:xargs) echo findutils ;;
         *:ionice|*:flock|*:findmnt|*:setpriv|*:lsblk) echo util-linux ;;
         *:systemctl|*:systemd-run|*:journalctl) echo systemd ;;
+        *:awk) echo gawk ;;
         *:pkexec) echo polkit ;;
         *:setfacl) echo acl ;;
         *:firewall-cmd) echo firewalld ;;
         *:opensnitchd) echo opensnitch ;;
         *:smartctl) echo smartmontools ;;
-        *:nice|*:sha256sum|*:cat|*:unlink|*:mktemp|*:readlink|*:cp|*:mv|*:ln|*:chmod|*:mkdir|*:rm|*:rmdir|*:date|*:dirname) echo coreutils ;;
+        *:timeout|*:nice|*:sha256sum|*:cat|*:unlink|*:mktemp|*:readlink|*:cp|*:mv|*:ln|*:chmod|*:mkdir|*:rm|*:rmdir|*:date|*:dirname) echo coreutils ;;
     esac
 }
 
@@ -175,7 +178,7 @@ detect_dependencies() {
         optional+=(getenforce)
     fi
     for cmd in clamd clamdscan freshclam clamonacc systemctl systemd-run journalctl \
-               pkexec setfacl setpriv flock findmnt lsblk firewall-cmd opensnitchd opensnitch-ui \
+               pkexec awk timeout setfacl setpriv flock findmnt lsblk firewall-cmd opensnitchd opensnitch-ui \
                ss smartctl; do
         command -v "$cmd" >/dev/null || [[ -x /usr/sbin/$cmd && ! -L /usr/sbin ]] || optional+=("$cmd")
     done

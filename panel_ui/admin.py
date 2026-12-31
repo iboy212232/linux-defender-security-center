@@ -4,6 +4,15 @@ import re
 from . import linux
 
 
+def admin_error(code, message):
+    if code == 126:
+        return "Anulowano autoryzację."
+    if code == 127:
+        return ("Nie udało się wykonać polecenia przez pkexec. Sprawdź uprawnienia "
+                "i czy w sesji graficznej działa agent polkit.\n" + message.strip()).strip()
+    return message.strip()
+
+
 def system_script(script):
     # Do skryptu administratora trafiają wyłącznie nazwy z listy lokalnych profili.
     return (script.replace("@DAEMON@", linux.DAEMON).replace("@ONACC@", linux.ONACC)
@@ -209,7 +218,34 @@ if grep -Eqi '^[[:space:]]*AlertExceedsMax[[:space:]]+(yes|true|1)' "$CONF"; the
   echo "Najpierw wyłącz AlertExceedsMax: ochrona w tle blokowałaby i przenosiła duże pliki." >&2
   exit 2
 fi
+if ! grep -Eqi '^[[:space:]]*(OnAccessIncludePath|OnAccessMountPath)[[:space:]]+[^[:space:]#]' "$CONF"; then
+  echo "Wskaż katalog ochrony w $CONF (OnAccessIncludePath lub OnAccessMountPath)." >&2
+  exit 2
+fi
+if ! grep -Eqi '^[[:space:]]*(LocalSocket|TCPSocket)[[:space:]]+[^[:space:]#]' "$CONF"; then
+  echo "Brak gniazda silnika. Skonfiguruj LocalSocket w $CONF." >&2
+  exit 2
+fi
+if [ "$1" = start ]; then
+  # Część pakietów deklaruje tylko After=, bez Requires=.
+  systemctl start @DAEMON@
+  systemctl is-active --quiet @DAEMON@ || {
+    echo "Nie działa @DAEMON@. Sprawdź konfigurację i bazy sygnatur." >&2
+    exit 1
+  }
+  # Sam stan active i nasłuchujące gniazdo nie gwarantują załadowania bazy.
+  if ! printf 'ClamAV Panel\n' | timeout 75 clamdscan --config-file="$CONF" --no-summary - >/dev/null; then
+    echo "Silnik nie ukończył skanu kontrolnego. Sprawdź clamdscan, aktualność i podpisy baz oraz journalctl -u @DAEMON@." >&2
+    exit 1
+  fi
+fi
 systemctl "$1" @ONACC@
+if [ "$1" = start ]; then
+  systemctl is-active --quiet @ONACC@ || {
+    echo "Usługa @ONACC@ nie działa. Sprawdź journalctl -u @ONACC@." >&2
+    exit 1
+  }
+fi
 ''')
 
 

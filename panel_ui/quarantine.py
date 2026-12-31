@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from .admin import RESTORE
+from .admin import RESTORE, admin_error
 
 ROOT_STORE = "/root/quarantine"
 LIST_SYSTEM = """
@@ -28,7 +28,10 @@ for directory in ("/var/quarantine", "/root/quarantine"):
         continue
     try:
         for name in sorted(os.listdir(fd)):
-            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            try:
+                info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
             if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
                 rows.append([directory, name])
     finally:
@@ -137,22 +140,25 @@ class QuarantinePage(QWidget):
 
         def finished(code, _status):
             self.panel.setEnabled(True)
-            if code in (126, 127):
+            if code == 126:
                 return
             try:
                 if code:
-                    raise ValueError("Nie można odczytać kwarantanny systemowej.")
+                    raise ValueError(admin_error(code, bytes(proc.readAllStandardError()).decode(errors="replace"))
+                                     or "Nie można odczytać kwarantanny systemowej.")
                 self.show_system(json.loads(bytes(proc.readAllStandardOutput())))
             except (ValueError, TypeError) as error:
                 QMessageBox.warning(self, "Kwarantanna", str(error))
 
         proc.finished.connect(finished)
-        proc.start("pkexec", ["/usr/bin/python3", "-I", "-c", LIST_SYSTEM])
+        proc.start("pkexec", ["--disable-internal-agent", "/usr/bin/python3", "-I", "-c", LIST_SYSTEM])
 
     def show_system(self, rows):
         self.qlist.clear()
         for directory, name in rows:
             if directory not in (self.system_store, ROOT_STORE) or name in ("", ".", "..") or "/" in name:
+                continue
+            if name.startswith(".clamav-quarantine-lock."):
                 continue
             path = os.path.join(directory, name)
             item = QListWidgetItem("".join(c if c.isprintable() else "?" for c in path))
@@ -193,9 +199,9 @@ class QuarantinePage(QWidget):
         if back:
             self.panel.excl_tab.setEnabled(False)  # blokada podwójnego kliknięcia
             p = self.panel.admin_process()
-            p.finished.connect(lambda code, _s, p=p: self.restore_done(code, bytes(p.readAllStandardError()).decode(errors="replace")))
+            p.finished.connect(lambda code, _s, p=p: self.restore_done(code, admin_error(code, bytes(p.readAllStandardError()).decode(errors="replace"))))
             script = RESTORE.replace("/var/quarantine", ROOT_STORE) if directory == ROOT_STORE else RESTORE
-            p.start("pkexec", ["bash", "-c", script, "_", dst, src, str(os.getuid())])
+            p.start("pkexec", ["--disable-internal-agent", "bash", "-c", script, "_", dst, src, str(os.getuid())])
             return
         try:
             os.makedirs(RESTORE_DIR, mode=0o700, exist_ok=True)
@@ -224,7 +230,7 @@ rm -- "$1" """
         self.panel.excl_tab.setEnabled(True)
         if code == 0:
             QMessageBox.information(self, "Przywrócono", "Plik wrócił na dawne miejsce i nie będzie już wykrywany.")
-        elif code not in (126, 127):
+        elif code != 126:
             QMessageBox.warning(self, "Błąd", err.strip() or f"kod {code}")
         self.refresh_quarantine()
 

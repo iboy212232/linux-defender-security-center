@@ -42,10 +42,14 @@ def disk_for(root):
     return disk, command("lsblk", "-ndo", "MAJ:MIN", disk)
 
 
-def limits(group, device):
-    cpu = (group / "cpu.max").read_text().split()
-    if cpu != ["15000", "20000"]:
+def limits(group, device, controllers):
+    cpu = (group / "cpu.max").read_text().split() if "cpu" in controllers else None
+    if cpu is not None and cpu != ["15000", "20000"]:
         raise RuntimeError(f"Brak limitu CPU: {cpu}")
+    if "memory" in controllers and (group / "memory.max").read_text().strip() != str(3 * 1024**3):
+        raise RuntimeError("Brak limitu pamięci")
+    if device is None:
+        return dict(cpu=cpu, device=None, io=[], weight=None)
     io = next((s.split()[1:] for s in (group / "io.max").read_text().splitlines()
                if s.split()[0] == device), [])
     if f"rbps={READ}" not in io or f"wbps={WRITE}" not in io:
@@ -55,16 +59,27 @@ def limits(group, device):
 
 @contextmanager
 def engine(root, scratch, extra="", runtime="22min", bind=None, database=DATABASE):
-    disk, device = disk_for(root)
+    # user@.service często deleguje tylko cpu, memory i pids.
+    manager = command("systemctl", "--user", "show", "-p", "ControlGroup", "--value")
+    if not manager.startswith("/"):
+        raise RuntimeError("Brak cgroup menedżera użytkownika")
+    controllers = (Path("/sys/fs/cgroup") / manager.lstrip("/") / "cgroup.controllers").read_text().split()
+    if "io" in controllers:
+        disk, device = disk_for(root)
+    else:
+        device = None
     unit = "clamav-lab-" + secrets.token_hex(6) + ".service"
     config = root / "clamd.conf"
     sock = root / "lab.sock"
     config.write_text(f"LocalSocket {sock}\nLocalSocketMode 600\nTemporaryDirectory {scratch}\n"
                       f"DatabaseDirectory {database}\nMaxThreads 2\nLogSyslog no\n" + extra)
-    properties = ["CPUQuota=75%", "CPUQuotaPeriodSec=20ms", "Nice=10",
-                  "IOSchedulingClass=idle", "IOWeight=20", "MemoryMax=3G",
-                  f"RuntimeMaxSec={runtime}", "TimeoutStopSec=10s", "UMask=0077",
-                  f"IOReadBandwidthMax={disk} {READ}", f"IOWriteBandwidthMax={disk} {WRITE}"]
+    properties = ["Nice=10", "IOSchedulingClass=idle",
+                  "MemoryMax=3G" if "memory" in controllers else "LimitAS=3G",
+                  f"RuntimeMaxSec={runtime}", "TimeoutStopSec=10s", "UMask=0077"]
+    if "cpu" in controllers:
+        properties += ["CPUQuota=75%", "CPUQuotaPeriodSec=20ms"]
+    if device is not None:
+        properties += ["IOWeight=20", f"IOReadBandwidthMax={disk} {READ}", f"IOWriteBandwidthMax={disk} {WRITE}"]
     if bind:
         # Silnik kończy pracę razem z jednostką procesu monitora, także po SIGKILL.
         properties += [f"BindsTo={bind}", f"After={bind}"]
@@ -75,7 +90,7 @@ def engine(root, scratch, extra="", runtime="22min", bind=None, database=DATABAS
         if not relative.endswith("/" + unit):
             raise RuntimeError("Nie odnaleziono cgroup")
         group = Path("/sys/fs/cgroup") / relative.lstrip("/")
-        emit(unit=unit, limits=limits(group, device))
+        emit(unit=unit, limits=limits(group, device, controllers))
         connector = partial(connect_at, sock)
         until = time.monotonic() + 100
         while not sock.is_socket():
@@ -90,6 +105,6 @@ def engine(root, scratch, extra="", runtime="22min", bind=None, database=DATABAS
         # Przy BindsTo + After systemd zatrzymuje silnik przed monitorem.
         # Końcowy pomiar ma sens tylko w samodzielnym laboratorium.
         if not bind:
-            limits(group, device)
+            limits(group, device, controllers)
     finally:
         subprocess.run(["systemctl", "--user", "stop", unit], timeout=20, check=False)

@@ -86,7 +86,7 @@ trzeba mieć ustawione osobno, panel ich nie tworzy (poza trybem wielowątkowym 
 
 Wykonaj `./zainstaluj.sh status`, a następnie `~/.local/bin/clamav-panel --selftest`. Test uruchamia interfejs i odczytuje lokalne statusy. Wersja bez działającego serwera wyświetlania wymaga `QT_QPA_PLATFORM=offscreen`. Do skanowania potrzebna jest lokalna baza sygnatur ClamAV.
 
-Gdy panel nie może połączyć się z gniazdem clamd, do skanów ręcznych używa `clamscan`. Monitor użytkownika wymaga sesji systemd, cgroup v2 z delegacją limitów i lokalnego dysku. Polityki AppArmor lub SELinux mogą ograniczać dostęp prywatnego procesu clamd do plików. Zarządzanie regułami sieciowymi dotyczy firewalld i OpenSnitch. Panel nie zmienia konfiguracji UFW.
+Gdy panel nie może połączyć się z gniazdem clamd, do skanów ręcznych używa `clamscan`. Monitor użytkownika wymaga sesji systemd i cgroup v2. Do limitowania transferu potrzebuje też lokalnego urządzenia blokowego. Polityki AppArmor lub SELinux mogą ograniczać dostęp prywatnego procesu clamd do plików. Zarządzanie regułami sieciowymi dotyczy firewalld i OpenSnitch. Panel nie zmienia konfiguracji UFW.
 
 ## Przywracanie i fałszywe alarmy
 
@@ -227,8 +227,12 @@ Tryb adaptacyjny używa odczytów z /proc, /sys, loginctl i opcjonalnego gamemod
 
 ## Monitor i próby wydajności
 
+Monitor użytkownika sprawdza kontrolery dostępne w sesji systemd. Przy pełnej delegacji prywatny silnik ma limit CPU 75%, pamięci 3 GiB oraz odczytu i zapisu odpowiednio 32 i 8 MiB/s. Bez kontrolera CPU lub I/O silnik zachowuje niski priorytet, bez sztywnego limitu dla danego zasobu. Jeśli brakuje kontrolera pamięci, limit 3 GiB dotyczy przestrzeni adresowej procesu. Szczegóły monitora pokazują te różnice. Panel nie zmienia systemowych zasad delegowania zasobów.
+
+Do operacji administracyjnych potrzebny jest działający agent polkit w sesji graficznej. Gdy nie pojawia się okno hasła, sprawdź agenta i uprawnienia konta. W openSUSE polecenie `pkexec` jest w pakiecie `pkexec`, a `lsblk` i `findmnt` w `util-linux-systemd`.
+
 Monitor podaje liczbę luk według przyczyny w bieżącej rejestracji katalogów. Rozróżnia odmowę dostępu, inne urządzenie, ścieżkę niebędącą katalogiem i błąd dowiązania. Liczniki nie zawierają ścieżek. Starsze wersje raportowały wyłącznie sumę, więc panel nie przypisuje im przyczyny.
 
-Przycisk w nagłówku uruchamia albo zatrzymuje systemową usługę `clamav-clamonacc` lub `clamonacc` bez zmiany autostartu. Uruchomienie wymaga potwierdzenia, korzysta z konfiguracji systemowej i nie ma limitu czasu. Zakładka **Ochrona** pokazuje autostart, stan osobnej próby i ostatni pomiar. Włączenie autostartu jest dostępne tylko dla działającej usługi. Zatrzymanie usługi nie wyłącza autostartu. Aktywna usługa sama w sobie nie potwierdza blokowania.
+Przycisk w nagłówku uruchamia albo zatrzymuje systemową usługę `clamav-clamonacc` lub `clamonacc` bez zmiany autostartu. Po potwierdzeniu panel sprawdza, czy plik konfiguracji określa zakres ochrony (`OnAccessIncludePath` lub `OnAccessMountPath`) oraz gniazdo silnika (`LocalSocket` lub `TCPSocket`). Uruchamia clamd i przez clamdscan zleca skan krótkiego tekstu kontrolnego. Dopiero po jego powodzeniu uruchamia clamonacc i sprawdza stan usługi. Jeśli silnik odrzuca podpisy baz, zaktualizuj bazy przez freshclam w tej samej dystrybucji. Zatrzymanie clamonacc pozostawia silnik dostępny dla skanów ręcznych. Zakładka **Ochrona** pokazuje autostart, stan osobnej próby i ostatni pomiar. Włączenie autostartu jest dostępne tylko dla działającej usługi. Zatrzymanie usługi nie wyłącza autostartu. Aktywna usługa sama w sobie nie potwierdza blokowania.
 
 Włączenie wielowątkowości restartuje wyłącznie silnik. Przy błędzie panel wycofuje zmianę pliku gniazda. Po zmianie konfiguracji clamd panel używa try-restart tylko dla działającego monitora. Ręczna lista katalogów nie jest potrzebna do nowych prób.

@@ -70,6 +70,9 @@ def monitor_text(path, now=None, *, validated=None):
     if type(data.get("observing")) is not bool or any(
             type(data.get(k, False)) is not bool for k in ("aborted", "events_lost")):
         return invalid
+    missing = data.get("missing_controllers", [])
+    if not isinstance(missing, list) or len(missing) > 3 or any(k not in ("cpu", "memory", "io") for k in missing):
+        return invalid
     gap_labels = {"gap_access": "odmowa dostępu", "gap_device": "inne urządzenie",
                   "gap_notdir": "ścieżka nie jest katalogiem", "gap_link": "dowiązanie symboliczne"}
     for key in (*gap_labels, "watched_dirs", "coverage_gaps", "pending", "deferred", "assigned", "unresolved_scans",
@@ -170,6 +173,12 @@ def scope_text(state, current, configured, digest, now=None):
         root = state.get("root")
         lines.append(f"Katalog główny: {root or 'brak danych (starszy format raportu)'} • "
                      f"obserwowane katalogi: {state.get('watched_dirs', 0)} • pokrycie: {coverage}")
+        fallback = {"cpu": "niski priorytet CPU bez limitu procentowego",
+                    "memory": "limit przestrzeni adresowej 3 GiB zamiast limitu pamięci grupy",
+                    "io": "niski priorytet I/O bez limitu transferu"}
+        if state.get("missing_controllers"):
+            lines.append("Ograniczenia silnika przy bieżących ustawieniach systemd — "
+                         + ", ".join(fallback[key] for key in state["missing_controllers"]))
         stamp = time.strftime("%H:%M:%S", time.localtime(state["time"]))
         age = int(state["age"])
         lines.append(f"Raport: {stamp} ({age} s temu" + (", nieaktualny)" if state["stale"] else ")"))

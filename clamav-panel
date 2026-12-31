@@ -40,7 +40,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
 
 from experimental import ai_settings
 from panel_ui import linux, updates
-from panel_ui.admin import APPLY, ONACC_START, RULES, socket_script
+from panel_ui.admin import APPLY, ONACC_START, RULES, admin_error, socket_script
 from panel_ui.diagnostics import (Checks, Level, check_level, monitor_details, monitor_summary, monitor_text, scope_text,
                                   service_label, services_level, ssh_row, summary)
 from panel_ui.icons import icon
@@ -1588,10 +1588,10 @@ class Panel(QWidget):
 
         def fin(code, _s):
             self.setEnabled(True)
-            self.smart_out.setPlainText("Anulowano (brak hasła)." if code in (126, 127)
+            self.smart_out.setPlainText(admin_error(code, "") if code in (126, 127)
                                         else bytes(p.readAllStandardOutput()).decode(errors="replace") or "Brak danych SMART.")
         p.finished.connect(fin)
-        p.start("pkexec", ["sh", "-c", script])
+        p.start("pkexec", ["--disable-internal-agent", "sh", "-c", script])
 
     # ---------- zapora i sieć ----------
     def build_network(self):
@@ -1802,16 +1802,16 @@ class Panel(QWidget):
 
         def fin(code, _s):
             self.setEnabled(True)
-            if code in (126, 127):  # okienko hasła anulowane
+            if code == 126:
                 return
             try:
                 if code != 0:
-                    raise ValueError(bytes(p.readAllStandardError()).decode(errors="replace").strip() or f"kod {code}")
+                    raise ValueError(admin_error(code, bytes(p.readAllStandardError()).decode(errors="replace")) or f"kod {code}")
                 self.osn_fill(json.loads(bytes(p.readAllStandardOutput()).decode(errors="replace")))
             except ValueError as e:
                 QMessageBox.warning(self, "OpenSnitch", str(e))
         p.finished.connect(fin)
-        p.start("pkexec", ["python3", "-c", RULES, mode, name])
+        p.start("pkexec", ["--disable-internal-agent", "python3", "-c", RULES, mode, name])
 
     def osn_fill(self, rows):
         self.osn_table.setRowCount(len(rows))
@@ -2154,9 +2154,9 @@ class Panel(QWidget):
 
         def fin(code, _s):
             self.setEnabled(True)
-            done(code == 0, bytes(p.readAllStandardError()).decode(errors="replace").strip())
+            done(code == 0, admin_error(code, bytes(p.readAllStandardError()).decode(errors="replace")))
         p.finished.connect(fin)
-        p.start("pkexec", cmd)
+        p.start("pkexec", ["--disable-internal-agent", *cmd])
 
     def change_service(self, unit, done):
         def apply(state):
@@ -2336,7 +2336,7 @@ class Panel(QWidget):
 
     def monitor_action(self, action, unit=ONACC):
         prompts = {
-            "start": "Uruchomić systemowy monitor bez limitu czasu? Może spowolnić komputer lub przenieść "
+            "start": "Uruchomić silnik clamd i systemowy monitor bez limitu czasu? Może spowolnić komputer lub przenieść "
                      "pliki do kwarantanny. Autostart pozostanie bez zmian.",
             "enable": "Uruchamiać monitor przy każdym starcie systemu? Włącz dopiero po testach wydajności.",
         }
@@ -2538,15 +2538,15 @@ class Panel(QWidget):
                     self.display_scores(self.scores)
                 self.profile.setCurrentIndex(self.saved_index)
                 self.set_engine(self.multithread)
-                if code not in (126, 127):
-                    QMessageBox.warning(self, "Zmiana profilu", error or proc.errorString())
+                if code != 126:
+                    QMessageBox.warning(self, "Zmiana profilu", admin_error(code, error) or proc.errorString())
             self.show_recommendation()
             self.refresh_exclusions()
             self.refresh_header()
 
         proc.finished.connect(finish)
         proc.errorOccurred.connect(lambda e: finish(-1, None) if e == QProcess.ProcessError.FailedToStart else None)
-        proc.start("pkexec", ["bash", "-c", APPLY, "_", "threads", str(target)])
+        proc.start("pkexec", ["--disable-internal-agent", "bash", "-c", APPLY, "_", "threads", str(target)])
 
     def save_profile(self):
         self.saved_index = self.profile.currentIndex()
@@ -2846,8 +2846,8 @@ class Panel(QWidget):
             return
         self.enable_btn.setEnabled(False)
         p = self.admin_process()
-        p.finished.connect(lambda code, _s, p=p: self.enable_done(code, bytes(p.readAllStandardError()).decode(errors="replace")))
-        p.start("pkexec", ["bash", "-c", script, "_", os.environ.get("USER", "")])
+        p.finished.connect(lambda code, _s, p=p: self.enable_done(code, admin_error(code, bytes(p.readAllStandardError()).decode(errors="replace"))))
+        p.start("pkexec", ["--disable-internal-agent", "bash", "-c", script, "_", os.environ.get("USER", "")])
 
     def enable_done(self, code, err):
         self.enable_btn.setEnabled(True)
@@ -4178,7 +4178,7 @@ class Panel(QWidget):
         self.apply_status.setText("Czekam na hasło / restartuję silnik (do ~30 s)…")
         p = self.admin_process()
         p.finished.connect(lambda code, _s, p=p: self.apply_done(code, bytes(p.readAllStandardError()).decode(errors="replace")))
-        p.start("pkexec", ["bash", "-c", APPLY, "_", mode, arg, *extra])
+        p.start("pkexec", ["--disable-internal-agent", "bash", "-c", APPLY, "_", mode, arg, *extra])
 
     def apply_done(self, code, err):
         self.excl_tab.setEnabled(True)
@@ -4186,7 +4186,7 @@ class Panel(QWidget):
         if code == 0:
             self.apply_status.setText("Zapisano i zrestartowano.")
         elif code in (126, 127):
-            self.apply_status.setText("Anulowano (brak hasła).")
+            self.apply_status.setText(admin_error(code, err))
         else:
             QMessageBox.warning(self, "Zmiana nie powiodła się", err.strip() or f"kod {code}")
         self.refresh_all()
