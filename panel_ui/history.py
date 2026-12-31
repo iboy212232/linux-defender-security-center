@@ -1,0 +1,558 @@
+"""Historia skanów, podgląd i eksport raportów."""
+import hashlib
+from io import BytesIO
+import json
+import os
+import sqlite3
+import tempfile
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import (
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .ai_logs import other_records, reference_keys, snapshot
+from .widgets import TabPage, add_fields, fit_columns, make_dialog, plain_label
+
+
+def complete_clean_scan(report):
+    incremental = report.get("incremental")
+    if incremental is None:  # Raporty sprzed dodania flagi, także skany z harmonogramu.
+        incremental = report["label"].casefold().endswith("skan zmian")
+    return (report["status"] == "Zakończono" and not report["found"] and not report.get("false_positives") and not incremental
+            # Pliki pominięte jako niezmienione od czystego wyniku (cached) też są sprawdzone.
+            and report["done"] + report.get("cached", 0) > 0 and report["done"] == report.get("total", report["done"])
+            and not any(report.get(k) for k in ("limited", "denied", "omitted", "errors")))
+
+
+def identity(path):
+    """[ścieżka, st_dev, st_ino, rozmiar, mtime_ns] wykrytego pliku albo None, gdy już go nie ma."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    return [path, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns]
+
+
+def detected_paths(report):
+    """Ścieżki wykryć z wierszy „ścieżka: SYGNATURA FOUND” albo None, gdy nie da się ich odczytać."""
+    lines = report.get("detections")
+    if not isinstance(lines, list) or not lines:
+        return None
+    paths = [line.rsplit(": ", 1)[0] for line in lines if isinstance(line, str) and ": " in line]
+    return paths if len(paths) == len(lines) and all(os.path.isabs(p) for p in paths) else None
+
+
+def files_gone(report):
+    """Wszystkie wykryte pliki zniknęły spod swoich ścieżek."""
+    paths = detected_paths(report)
+    if not paths or len(paths) != report.get("found"):
+        return False
+    for path in paths:
+        if "\ufffd" in path:
+            return False  # nazwa spoza UTF-8 zniekształcona przy odczycie: ścieżki nie da się sprawdzić
+        try:
+            os.lstat(path)
+            return False
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except OSError:
+            return False  # np. brak dostępu: nie wiadomo, czy plik jest
+    return True
+
+
+def find_moved(roots, files):
+    """(ścieżka, pełne) dla obiektu (urządzenie, i-węzeł) któregoś wykrytego pliku pod roots.
+
+    Zmiana nazwy i przeniesienie w obrębie systemu plików zachowują i-węzeł, a touch go nie zmienia.
+    pełne=False: któregoś katalogu nie udało się wyliczyć (brak dostępu, zniknął w trakcie,
+    brak katalogu głównego). Prawa dostępu mogły się zmienić po przeniesieniu, więc nie zgadujemy."""
+    wanted = {(dev, ino) for _path, dev, ino, *_ in files}
+    inodes = {ino for _dev, ino in wanted}
+    complete = True
+    stack = [os.fsencode(root) for root in roots]
+    while stack:
+        folder = stack.pop()
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.inode() in inodes:
+                            st = entry.stat(follow_symlinks=False)
+                            if (st.st_dev, st.st_ino) in wanted:
+                                return os.fsdecode(entry.path), True
+                    except OSError:
+                        complete = False
+        except OSError:
+            complete = False
+    return None, complete
+
+
+def after_reviews(reports):
+    """Odejmij wyłącznie trafienia tej samej wersji pliku zweryfikowane później."""
+    reviewed = {}
+    for report in reports:
+        lines = report.get("detections") or []
+        files = report.get("detected_files") or []
+        if reviewed and report["found"] and len(lines) == len(files) == report["found"]:
+            pending = []
+            for line, item in zip(lines, files):
+                path = line.rsplit(": ", 1)[0]
+                decisions = reviewed.get(line, ())
+                verified = False
+                if decisions and item and item == identity(path):
+                    try:
+                        sample = snapshot(path)
+                    except OSError:
+                        sample = None
+                    if sample and item == identity(path):
+                        digest = hashlib.sha256(sample[0]).hexdigest()
+                        verified = any(check.get("sha256") == digest and check.get("identity", item) == item
+                                       for check in decisions)
+                if not verified:
+                    pending.append((line, item))
+            if len(pending) != len(lines):
+                report = dict(report, found=len(pending), detections=[x[0] for x in pending],
+                              detected_files=[x[1] for x in pending])
+        yield report
+        for check in report.get("false_positives", []):
+            if isinstance(check, dict) and isinstance(check.get("detection"), str):
+                reviewed.setdefault(check["detection"], []).append(check)
+
+
+def unresolved_detection(reports, resolved=lambda report: False):
+    """Czytaj od najnowszego. Czysty raport musi obejmować wszystkie pierwotne cele.
+
+    resolved(report): wykrycie rozwiązane poza skanem (np. pliki usunięte)."""
+    clean = {}
+    for report in reports:
+        roots = report.get("roots")
+        known = isinstance(roots, list) and roots and all(
+            isinstance(path, str) and os.path.isabs(path) for path in roots)
+        scope = frozenset(roots) if known else None
+        context = report.get("scope_context", "")
+        if report["found"]:
+            if (not scope or not any(scope <= checked for checked in clean.get(context, ()))) \
+                    and not resolved(report):
+                return report
+        elif scope and complete_clean_scan(report):
+            clean.setdefault(context, set()).add(scope)
+    return None
+
+
+class ScanHistory:
+    """Lokalne raporty. Połączenie istnieje tylko podczas odczytu lub zapisu."""
+    def __init__(self, path):
+        self.path = path
+        self._summary_key = None
+
+    @contextmanager
+    def connect(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd = os.open(self.path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        os.close(fd)
+        with closing(sqlite3.connect(self.path, timeout=0.25)) as db, db:
+            db.execute("""CREATE TABLE IF NOT EXISTS scans (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, started TEXT NOT NULL,
+                label TEXT NOT NULL, status TEXT NOT NULL, done INTEGER NOT NULL,
+                found INTEGER NOT NULL, report TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS reviewed_logs (
+                detection TEXT PRIMARY KEY, digest TEXT NOT NULL)""")
+            yield db
+
+    def reviewed_log(self, line, references=None):
+        """Skrót, rekordy do dodatkowego skanu, ctime oraz rodzaj weryfikacji."""
+        try:
+            if references is not None:
+                from experimental.detections import SIGNATURE
+                if line.rpartition(": ")[2] != SIGNATURE:
+                    references = None
+            with self.connect() as db:
+                row = db.execute("SELECT digest FROM reviewed_logs WHERE detection=?", (line,)).fetchone()
+                if not row and references is not None and not references:
+                    rows = db.execute("SELECT detection,digest FROM reviewed_logs").fetchall()
+                    references["keys"] = reference_keys(rows)
+            if not row and references is None:
+                return None
+            path = line.rsplit(": ", 1)[0]
+            sample = snapshot(path)
+            if not sample:
+                return None
+            data, changed = sample
+            digest = hashlib.sha256(data).hexdigest()
+            if not row:
+                extra = other_records(path, data, references["keys"])
+                return (digest, extra, changed, "auto_ai") if extra else None
+            if digest == row[0]:
+                return digest, b"", changed, "manual"
+            # Dawne decyzje zawierają tylko SHA-256. Szukaj granicy rekordu jednym przejściem.
+            if not data.endswith(b"\n"):
+                return None
+            prefix = hashlib.sha256()
+            start = 0
+            for record in BytesIO(data):
+                prefix.update(record)
+                start += len(record)
+                if record.endswith(b"\n") and prefix.hexdigest() == row[0]:
+                    break
+            else:
+                return None
+            suffix = data[start:]
+            for record in BytesIO(suffix):
+                if len(record) > 1024**2:
+                    return None
+                entry = json.loads(record.decode("utf-8"))
+                if not isinstance(entry, dict) or not isinstance(entry.get("type"), str):
+                    return None
+            return digest, suffix, changed, "append_checked"
+        except (OSError, sqlite3.Error, ValueError, RecursionError, RuntimeError, ImportError):
+            return None
+
+    def add(self, report):
+        with self.connect() as db:
+            db.execute("""INSERT INTO scans (started,label,status,done,found,report)
+                          VALUES (:started,:label,:status,:done,:found,:report)""",
+                       {**report, "report": json.dumps(report)})
+
+    def page(self, offset, limit):
+        if not self.path.exists():
+            return []
+        with self.connect() as db:
+            return db.execute("""SELECT id,started,label,status,done,found FROM scans
+                                 ORDER BY id DESC LIMIT ? OFFSET ?""", (limit, offset)).fetchall()
+
+    def summary(self, resolved=lambda report: False):
+        """Najnowsza próba, ostatnia nieanulowana i najnowsze niewyjaśnione wykrycie."""
+        if not self.path.exists():
+            return None, None, None
+        with self.connect() as db:
+            # Panel odświeża się co 5 s. Raporty są tylko dodawane (AUTOINCREMENT)
+            # lub usuwane, więc nie analizuj ponownie niezmienionej historii.
+            db.execute("BEGIN")
+            last, count = db.execute("SELECT (SELECT max(id) FROM scans), (SELECT count(*) FROM scans)").fetchone()
+            info = self.path.stat()
+            key = last, count, info.st_ino, info.st_mtime_ns
+            if key == self._summary_key:
+                attempt, newest, reports = self._summary
+                # Pliki mogą zniknąć bez zmiany historii: regułę liczymy przy każdym odczycie.
+                return attempt, newest, unresolved_detection(reports, resolved)
+            if not count:
+                return None, None, None
+            attempt = json.loads(db.execute("SELECT report FROM scans WHERE id=?", (last,)).fetchone()[0])
+            attempt["_id"] = last
+            newest = attempt
+            if attempt["status"] == "Anulowano":
+                row = db.execute("SELECT report FROM scans WHERE status != 'Anulowano' "
+                                 "ORDER BY id DESC LIMIT 1").fetchone()
+                newest = json.loads(row[0]) if row else None
+            # Późniejsze raporty mogą zawierać weryfikację wcześniejszych trafień.
+            rows = db.execute("""SELECT id, report FROM scans
+                                 WHERE id >= (SELECT min(id) FROM scans WHERE found > 0)
+                                 ORDER BY id DESC""")
+            reports = list(after_reviews(dict(json.loads(row[1]), _id=row[0]) for row in rows))
+            self._summary = attempt, newest, reports
+            self._summary_key = key
+            return attempt, newest, unresolved_detection(reports, resolved)
+
+    def get(self, key):
+        with self.connect() as db:
+            row = db.execute("SELECT report FROM scans WHERE id=?", (key,)).fetchone()
+        if not row:
+            raise ValueError("Tego raportu już nie ma.")
+        return json.loads(row[0])
+
+    def remove(self, key):
+        with self.connect() as db:
+            db.execute("DELETE FROM scans WHERE id=?", (key,))
+
+
+def retry_summary(r):
+    return (f"Runda {r['round']} (limit {r['seconds'] // 60} min na plik) • czas {r['duration']:.1f} s "
+            f"• sprawdzono {r['processed']}/{r['total']} "
+            f"• OK {r['clean']} • zapisano {r['saved']} • kopie {r['copies']} "
+            f"• wykrycia {r['found']} • limity {r['limited']} • błędy {r['errors']}")
+
+
+def performance_lines(data):
+    if "list_seconds" not in data:
+        return []
+    cached = data.get("cached", 0)
+    hits = data.get("hash_hits", 0)
+    count = cached + data["total"]
+    lines = [
+        f"Zbieranie listy: {data['list_seconds']:.2f} s • Skanowanie: {data['scan_seconds']:.2f} s "
+        "(etapy mogą się nakładać)",
+        f"Trafienia w pamięci: {(cached + hits) / max(count, 1):.1%} listy "
+        f"(i-węzeł: {cached}, SHA-256: {hits})",
+    ]
+    lines.extend(retry_summary(r) for r in data.get("retries", []))
+    if data.get("volatile_skipped"):
+        lines.append("Wykluczono cache przeglądarek i wybrane bazy LevelDB.")
+    if data.get("socket_used"):
+        lines.extend([
+            f"Awarie gniazda z przejściem partii na clamdscan: {data['socket_failures']}",
+            f"Suma czasu zadań z przekroczonym limitem przez gniazdo: {data['limit_seconds']:.2f} s",
+        ])
+    return lines
+
+
+def slowest_lines(data):
+    return [f"{seconds:.3f} s  {path}" for seconds, path in data.get("slowest", ())]
+
+
+def reviewed_lines(data, automatic=False):
+    return [f"{item['detection']}  •  SHA-256 {item['sha256']}" for item in data.get("false_positives", ())
+            if bool(item.get("auto_ai")) == automatic]
+
+
+def omission_lines(data):
+    # JSON zachowuje jedną linię także dla nazw zawierających CR lub LF.
+    return [f"{json.dumps(item['path'], ensure_ascii=False)} — {item['reason']}"
+            for item in data.get("omissions", ())]
+
+
+def report_text(data):
+    lines = [
+        "Raport skanowania ClamAV",
+        f"{data['label']}  •  {data['status']}",
+        f"Rozpoczęto: {data['started']}    Zakończono: {data['ended']}",
+        f"Zakres: {', '.join(data['roots'])}",
+        f"Silnik: {data['engine']}    Profil: {data['profile'] or '—'}",
+        f"Wersja zgłoszona przez clamscan: {data['version'] or 'brak danych'}",
+        "",
+        f"Postęp: {data['done']} / {data['total']} plików    Wykrycia: {data['found']}",
+        f"Błędy: {data['errors']}    Bez werdyktu: {data.get('limited', 0)}    Bez dostępu: {data['denied']}    Inne pominięcia: {data['omitted']}",
+        f"Czas aktywny: {data['seconds']:.2f} s    Rozmiar plików: {data['bytes']:,} B",
+        f"Średnia: {data['average']:.1f} plików/s    Maksimum: {data['peak']:.1f} plików/s",
+        "", data["result"],
+    ]
+    lines.extend(performance_lines(data))
+    if data.get("changed_details"):
+        lines.extend(["", "Pliki zmieniające się podczas skanowania", *data["changed_details"]])
+    if data.get("retry_details"):
+        lines.extend(["", "Ponowna analiza • wyniki OK", *data["retry_details"]])
+    if data.get("slowest"):
+        lines.extend(["", "Najwolniejsze pliki przez gniazdo", *slowest_lines(data)])
+    if data["detections"]:
+        lines.extend(["", "Wykrycia", *data["detections"]])
+    if reviewed_lines(data):
+        lines.extend(["", "Zweryfikowane fałszywe alarmy", *reviewed_lines(data)])
+    if reviewed_lines(data, True):
+        lines.extend(["", "Automatycznie zweryfikowane fałszywe alarmy AI", *reviewed_lines(data, True)])
+    if data.get("omissions"):
+        lines.extend(["", "Inne pominięcia — ścieżki i przyczyny", *omission_lines(data)])
+    if data["messages"]:
+        lines.extend(["", "Komunikaty skanowania", *data["messages"]])
+    return "\n".join(lines) + "\n"
+
+
+def export_report(path, data):
+    text = json.dumps(data, ensure_ascii=False, indent=2) if path.suffix.lower() == ".json" else report_text(data)
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        target = Path(tmp) / "report"
+        with target.open("x", encoding="utf-8") as f:
+            os.fchmod(f.fileno(), 0o600)
+            f.write(text)
+        target.replace(path)
+
+
+def duration_text(seconds):
+    s = int(seconds)
+    return f"{s // 3600} godz. {s % 3600 // 60} min" if s >= 3600 else f"{s // 60} min {s % 60} s"
+
+
+class HistoryPage(TabPage):
+    PAGE_SIZE = 50
+
+    def __init__(self, path):
+        super().__init__()
+        self.store = ScanHistory(path)
+        self.offset = 0
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        top = QHBoxLayout()
+        self.caption = QLabel()
+        self.caption.setObjectName("section")
+        self.caption.setWordWrap(True)
+        top.addWidget(self.caption, 1)
+        self.newer = QPushButton("← Nowsze")
+        self.older = QPushButton("Starsze →")
+        self.newer.clicked.connect(lambda: self.refresh(self.offset - self.PAGE_SIZE))
+        self.older.clicked.connect(lambda: self.refresh(self.offset + self.PAGE_SIZE))
+        top.addWidget(self.newer)
+        top.addWidget(self.older)
+        layout.addLayout(top)
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["Nr i data", "Rodzaj skanu", "Wynik", "Pliki", "Wykrycia"])
+        self.table.verticalHeader().hide()
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        fit_columns(self.table, 1)
+        self.table.cellDoubleClicked.connect(lambda *_: self.preview())
+        layout.addWidget(self.table)
+        actions = QHBoxLayout()
+        self.open_btn = QPushButton("Zobacz raport")
+        self.open_btn.setObjectName("primary")
+        self.open_btn.clicked.connect(self.preview)
+        self.export_btn = QPushButton("Eksportuj…")
+        self.export_btn.clicked.connect(self.export)
+        self.remove_btn = QPushButton("Usuń wpis")
+        self.remove_btn.setObjectName("danger")
+        self.remove_btn.clicked.connect(self.remove)
+        actions.addWidget(self.open_btn)
+        actions.addWidget(self.export_btn)
+        actions.addStretch()
+        actions.addWidget(self.remove_btn)
+        layout.addLayout(actions)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.refresh()
+
+    def refresh(self, offset=0):
+        self.offset = max(0, offset)
+        try:
+            rows = self.store.page(self.offset, self.PAGE_SIZE + 1)
+            if not rows and self.offset:
+                return self.refresh()
+            title = (f"Historia skanów  •  {self.offset + 1}–{self.offset + min(len(rows), self.PAGE_SIZE)}"
+                     if rows else "Tutaj pojawią się raporty po zakończeniu skanów.")
+        except (sqlite3.Error, OSError) as exc:
+            rows = []
+            title = f"Nie można odczytać historii. {exc}"
+        self.caption.setText(title)
+        self.newer.setEnabled(self.offset > 0)
+        self.older.setEnabled(len(rows) > self.PAGE_SIZE)
+        self.table.setRowCount(min(len(rows), self.PAGE_SIZE))
+        for i, (key, stamp, label, status, done, found) in enumerate(rows[:self.PAGE_SIZE]):
+            for j, value in enumerate((f"#{key}  {stamp[:16].replace('T', ' ')}", label, status, done, found)):
+                item = QTableWidgetItem(str(value))
+                item.setData(Qt.ItemDataRole.UserRole, key)
+                self.table.setItem(i, j, item)
+        for button in (self.open_btn, self.export_btn, self.remove_btn):
+            button.setEnabled(bool(rows))
+        if rows:
+            self.table.selectRow(0)
+
+    def selected_id(self):
+        item = self.table.item(self.table.currentRow(), 0)
+        return item.data(Qt.ItemDataRole.UserRole) if item else None
+
+    def selected_report(self):
+        try:
+            return self.store.get(self.selected_id())
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Historia", str(exc))
+
+    def preview(self):
+        report = self.selected_report()
+        if not report:
+            return
+        number = lambda n: f"{n:,}".replace(",", " ")
+        dialog, body, footer = make_dialog(self, "Raport skanowania", 820)
+        head = QHBoxLayout()
+        title = plain_label(report["label"])
+        title.setStyleSheet("font-size: 16px; font-weight: bold")
+        status = report["status"]
+        head.addWidget(title, 1)
+        head.addWidget(plain_label(status, "badge" if report["found"] or status == "Błąd" else
+                                   "badgeOk" if status == "Zakończono" else "badgeWarn"), 0, Qt.AlignmentFlag.AlignVCenter)
+        body.addLayout(head)
+        stats = QHBoxLayout()
+        for caption, value in (("Sprawdzono", f"{number(report['done'])} / {number(report['total'])}"),
+                               ("Wykrycia", report["found"]), ("Bez dostępu", report["denied"]),
+                               ("Czas", duration_text(report["seconds"]))):
+            box = QWidget()
+            box.setObjectName("statBox")
+            box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+            cell = QVBoxLayout(box)
+            cell.setContentsMargins(12, 10, 12, 10)
+            cell.addWidget(plain_label(caption, "fieldCaption"))
+            cell.addWidget(plain_label(value, "statValue"))
+            stats.addWidget(box, 1)
+        body.addLayout(stats)
+        add_fields(body, [("Rozpoczęto", report["started"].replace("T", " ")[:16]),
+                          ("Zakończono", report["ended"].replace("T", " ")[:16]),
+                          ("Zakres", ", ".join(report["roots"])),
+                          ("Silnik", report["engine"] + (f" · profil {report['profile']}" if report["profile"] else "")),
+                          ("Wersja", report["version"] or "brak danych"),
+                          ("Bez werdyktu", report.get("limited", 0)), ("Błędy", report["errors"]),
+                          ("Inne pominięcia", report["omitted"]),
+                          ("Średnio / maks.", f"{report['average']:.1f} / {report['peak']:.1f} plików/s")], 3)
+        body.addWidget(plain_label(report["result"], "hint"))
+        for line in performance_lines(report):
+            body.addWidget(plain_label(line, "hint"))
+        for heading, lines, folded in (("Wykrycia", report["detections"], False),
+                                       ("Zweryfikowane fałszywe alarmy", reviewed_lines(report), True),
+                                       ("Automatycznie zweryfikowane fałszywe alarmy AI", reviewed_lines(report, True), True),
+                                       ("Pliki zmieniające się podczas skanowania", report.get("changed_details", []), True),
+                                       ("Ponowna analiza • wyniki OK", report.get("retry_details", []), True),
+                                       ("Najwolniejsze pliki przez gniazdo", slowest_lines(report), True),
+                                       ("Inne pominięcia — ścieżki i przyczyny", omission_lines(report), True),
+                                       ("Komunikaty skanowania", report["messages"], True)):
+            if not lines:
+                continue
+            text = QPlainTextEdit(readOnly=True)
+            text.setPlainText("\n".join(lines))
+            text.setMaximumHeight(150)
+            toggle = QPushButton(f"{heading} ({len(lines)})")
+            toggle.setObjectName("fold")
+            toggle.setCheckable(True)
+            toggle.toggled.connect(text.setVisible)
+            toggle.setChecked(not folded)
+            text.setVisible(not folded)
+            body.addWidget(toggle)
+            body.addWidget(text)
+        export = QPushButton("Eksportuj…")
+        export.clicked.connect(self.export)
+        close = QPushButton("Zamknij")
+        close.setObjectName("primary")
+        close.clicked.connect(dialog.accept)
+        footer.addWidget(export)
+        footer.addStretch()
+        footer.addWidget(close)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def export(self):
+        report = self.selected_report()
+        if not report:
+            return
+        name, kind = QFileDialog.getSaveFileName(self, "Zapisz raport", f"skan-{self.selected_id()}",
+                                                 "Tekst (*.txt);;JSON (*.json)")
+        if not name:
+            return
+        path = Path(name)
+        if path.suffix.lower() not in (".txt", ".json"):
+            path = Path(name + (".json" if "json" in kind else ".txt"))
+            if path.exists() and QMessageBox.question(self, "Zastąpić plik?", str(path)) != QMessageBox.StandardButton.Yes:
+                return
+        try:
+            export_report(path, report)
+        except OSError as exc:
+            QMessageBox.warning(self, "Eksport raportu", str(exc))
+
+    def remove(self):
+        key = self.selected_id()
+        if key is None or QMessageBox.question(self, "Usunąć wpis?", "Usunąć wybrany raport z historii?",
+                                               defaultButton=QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.store.remove(key)
+            self.refresh(self.offset)
+        except (sqlite3.Error, OSError) as exc:
+            QMessageBox.warning(self, "Historia", str(exc))

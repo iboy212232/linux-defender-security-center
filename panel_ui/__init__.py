@@ -1,0 +1,1 @@
+"""Komponenty panelu ClamAV."""

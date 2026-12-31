@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+.*_cache/
+.env
+.env.*
+*.key
+*.pem
+*.log
+*.sqlite*
+*.jsonl
+/diagnostics/
+/.codex/
+/.aws/
+/.agents/

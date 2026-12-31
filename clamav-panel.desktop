@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Panel bezpieczeństwa
+Comment=ClamAV, zapora i sieć
+Exec=clamav-panel
+Icon=security-high
+Categories=System;Security;
