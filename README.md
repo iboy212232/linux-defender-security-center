@@ -30,7 +30,9 @@ Kolejny kafelek to `add_tile(...)` w `Panel.__init__` plus odświeżanie jego te
 
 Sprawdź [wymagania](#wymagania). W katalogu projektu uruchom instalator jako zwykły użytkownik.
 
+    ./zainstaluj.sh check      # sprawdzenie zależności bez instalacji
     ./zainstaluj.sh            # kopia do ~/.local/lib/clamav-panel/<wersja>, polecenie ~/.local/bin/clamav-panel i wpis menu
+    ./zainstaluj.sh uninstall  # usuń program i jego autostart, zachowaj dane
     ./zainstaluj.sh status     # bieżąca i poprzednia wersja, sumy kontrolne
     ./zainstaluj.sh rollback   # powrót do poprzedniej wersji
     ./zainstaluj.sh autostart on|off   # opcjonalny autostart monitora /home (bez kwarantanny); domyślnie wyłączony
@@ -43,8 +45,19 @@ Zainstalowana kopia zawiera katalogi `panel_ui` oraz `experimental`, więc nie z
 Historia, ustawienia, decyzje o alarmach i kwarantanna leżą w `~/.local/share`, `~/.local/state`, `~/.cache` i `~/.config/clamav-panel` i nie są ruszane.
 Działający monitor dalej korzysta z wersji, w której go uruchomiono; nowa wersja obowiązuje od jego następnego startu.
 
+### Naprawa i odinstalowanie
+
+Uruchom ponownie `./zainstaluj.sh` z rozpakowanego projektu, aby naprawić pliki programu, polecenie i skrót w menu. Skrypt sprawdza sumy kontrolne przed ponownym użyciem wersji i przed wycofaniem aktualizacji. Przy sprzątaniu starych wersji usuwa tylko rozpoznane pliki instalacji. Dodatkowe pliki i katalogi pozostają na dysku.
+
+Aby usunąć panel, zatrzymaj w nim monitor użytkownika, zamknij panel z zasobnika i uruchom `./zainstaluj.sh uninstall` w katalogu projektu. Skrypt usuwa zainstalowane wersje, skróty i wpisy autostartu panelu oraz monitora. Zachowuje ustawienia, historię, kwarantannę i decyzje o alarmach. Nie usuwa pakietów ClamAV ani nie zmienia usług systemowych.
+
 ## Wymagania
-PyQt6 z modułem QtSvg, clamav, clamd (clamd@scan), clamav-freshclam, clamonacc (ochrona w tle), pkexec, setfacl, setpriv, flock, nice, ionice.
+
+Polecenie `./zainstaluj.sh check` i sama instalacja sprawdzają dostępność narzędzi oraz import modułów Pythona. Skrypt nie pobiera pakietów. Brak wymaganych zależności zatrzymuje instalację przed zapisem. Narzędzia opcjonalne mogą być potrzebne do wybranych funkcji. Kontrola nie potwierdza stanu usług ani aktualności baz wirusów.
+
+Do uruchomienia i podstawowego skanowania wymagane są Bash, Python 3.10 lub nowszy z sqlite3 i PyQt6 (w tym QtSvg i QtNetwork), `clamscan`, `nice`, `ionice` i standardowe narzędzia systemowe.
+
+Do dodatkowych funkcji służą clamd (clamd@scan), clamdscan, freshclam, clamonacc (ochrona w tle), systemd, pkexec, setfacl, setpriv, flock, findmnt i lsblk.
 Do kafelka sieci: firewalld (`firewall-cmd`), opensnitch (usługa `opensnitch`, `opensnitch-ui`), `ss` (iproute).
 Do pozostałych kafelków: dnf, `getenforce`, `smartctl` (smartmontools), `journalctl`.
 Do listy kwarantanny: `sudo setfacl -m u:$USER:rx /var/quarantine`.

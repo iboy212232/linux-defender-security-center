@@ -1,6 +1,8 @@
 #!/bin/bash
 # Instalacja panelu na koncie użytkownika, niezależna od katalogu roboczego. Bez roota.
 #
+#   ./zainstaluj.sh check         zależności, bez instalowania pakietów
+#   ./zainstaluj.sh uninstall     usuń program i autostart, zachowaj dane
 #   ./zainstaluj.sh [install]     kopia do ~/.local/lib/clamav-panel/<wersja>, przełączenie „current”
 #   ./zainstaluj.sh rollback      powrót do poprzedniej wersji („previous”)
 #   ./zainstaluj.sh status        wersje i kontrola sum kontrolnych bieżącej kopii
@@ -14,6 +16,13 @@ umask 077
 SRC=$(cd "$(dirname "$0")" && pwd)
 LIB="$HOME/.local/lib/clamav-panel"
 BIN="$HOME/.local/bin/clamav-panel"
+# Cytowanie ścieżki w polu Exec zgodne z wpisem autostartu panelu.
+desktop_bin=${BIN//\\/\\\\}
+desktop_bin=${desktop_bin//\$/\\\$}
+desktop_bin=${desktop_bin//\"/\\\"}
+desktop_bin=${desktop_bin//\`/\\\`}
+desktop_bin=${desktop_bin//\\/\\\\}
+desktop_bin=${desktop_bin//%/%%}
 APP="$HOME/.local/share/applications/clamav-panel.desktop"
 UNIT=clamav-panel-monitor.service
 UNIT_FILE="$HOME/.config/systemd/user/$UNIT"
@@ -38,59 +47,130 @@ in_use() {  # czy któryś proces użytkownika pracuje w katalogu wersji (np. dz
     return 1
 }
 
+check_dependencies() {
+    local cmd missing=() optional=()
+    for cmd in python3 clamscan nice ionice sha256sum find sort xargs cat unlink mktemp readlink \
+               cp mv ln chmod mkdir rm rmdir grep date dirname; do
+        command -v "$cmd" >/dev/null || missing+=("$cmd")
+    done
+    if command -v python3 >/dev/null; then
+        python3 -B -c 'import sys; sys.exit(sys.version_info < (3,10))' || missing+=("Python >= 3.10")
+        python3 -B -c 'import sqlite3; from PyQt6 import QtCore, QtGui, QtWidgets, QtNetwork, QtSvg' ||
+            missing+=("Python: sqlite3 i PyQt6 z QtSvg")
+    fi
+    for cmd in clamd clamdscan freshclam clamonacc systemctl systemd-run journalctl \
+               pkexec setfacl setpriv flock findmnt lsblk firewall-cmd opensnitchd opensnitch-ui \
+               ss dnf getenforce smartctl; do
+        command -v "$cmd" >/dev/null || optional+=("$cmd")
+    done
+    if (( ${#optional[@]} )); then
+        echo "Brak narzędzi opcjonalnych (część funkcji niedostępna): ${optional[*]}" >&2
+    fi
+    if (( ${#missing[@]} )); then
+        die "brak wymaganych zależności: ${missing[*]}. Uzupełnij je i ponów ./zainstaluj.sh check"
+    fi
+    echo "Wymagane zależności są dostępne."
+}
+
+# Nazwa wersji zawiera skrót listy plików. Nie podążamy za dowiązaniami katalogów.
+managed() {
+    local dir=$1 hash
+    [[ ${dir##*/} =~ ^[0-9]{8}-[0-9]{6}(-[0-9]+)?-[0-9a-f]{12}$ ]] || return 1
+    [[ -d $dir && ! -L $dir && -f $dir/MANIFEST && ! -L $dir/MANIFEST &&
+       ! -L $dir/panel_ui && ! -L $dir/experimental ]] || return 1
+    hash=$(sha256sum < "$dir/MANIFEST") || return 1
+    [[ $dir == *-"${hash:0:12}" ]] &&
+        grep -Eq '^[0-9a-f]{64}  \./clamav-panel$' "$dir/MANIFEST" &&
+        grep -Eq '^[0-9a-f]{64}  \./zainstaluj\.sh$' "$dir/MANIFEST"
+}
+
+valid_version() {
+    local dir="$LIB/$1"
+    [[ $1 != */* ]] && managed "$dir" && [[ -x $dir/clamav-panel && -x $dir/zainstaluj.sh ]] &&
+        (cd "$dir" && sha256sum --quiet --strict -c MANIFEST)
+}
+
+# Usuwaj tylko pliki z listy instalatora, nigdy całego drzewa wersji.
+remove_version() {
+    local dir=$1 sum file
+    while read -r sum file; do
+        [[ $file =~ ^\./(clamav-panel|clamav-panel\.desktop|zainstaluj\.sh|apps_baseline\.py|baseline\.py|(experimental|panel_ui)/[a-zA-Z0-9_]+\.py)$ ]] || continue
+        rm -f -- "$dir/$file"
+    done < "$dir/MANIFEST"
+    rm -f -- "$dir/MANIFEST"
+    rmdir -- "$dir/panel_ui" "$dir/experimental" "$dir" 2>/dev/null || :
+    if [[ -d $dir ]]; then echo "Zachowano dodatkowe pliki w $dir" >&2; fi
+}
+
+prune() {
+    local current previous dir
+    current=$(readlink "$LIB/current" || :)
+    previous=$(readlink "$LIB/previous" || :)
+    for dir in "$LIB"/*; do
+        [[ $dir != "$LIB/$current" && $dir != "$LIB/$previous" ]] || continue
+        managed "$dir" || continue
+        in_use "$dir" || remove_version "$dir"
+    done
+}
+
+launchers() {
+    local tmp line
+    tmp=$(mktemp "$BIN.XXXXXX")
+    printf '#!/bin/bash\nexec -a clamav-panel python3 -B %q "$@"\n' "$LIB/current/clamav-panel" > "$tmp"
+    chmod 0755 "$tmp"
+    mv -T "$tmp" "$BIN"
+    tmp=$(mktemp "$APP.XXXXXX")
+    while IFS= read -r line; do
+        if [[ $line == Exec=* ]]; then printf 'Exec="%s"\n' "$desktop_bin"
+        else printf '%s\n' "$line"; fi
+    done < "$LIB/current/clamav-panel.desktop" > "$tmp"
+    mv -T "$tmp" "$APP"
+}
+
 install() {
-    [ -f "$SRC/clamav-panel" ] && [ -f "$SRC/experimental/runner.py" ] || die "brak plików panelu w $SRC"
+    check_dependencies
+    [[ -f $SRC/clamav-panel && -f $SRC/experimental/runner.py && -f $SRC/experimental/ai_settings.py ]] ||
+        die "brak plików panelu w $SRC"
+    (cd "$SRC" && python3 -B -c 'import runpy; runpy.run_path("clamav-panel"); from experimental import runner, engine, home') ||
+        die "nie można załadować plików panelu i monitora"
     mkdir -p "$LIB" "$(dirname "$BIN")" "$(dirname "$APP")"
-    local tmp version
+    local tmp version="" hash current dir file
     tmp=$(mktemp -d "$LIB/.new-XXXXXX")
-    trap 'rm -rf "$tmp"' EXIT
-    cp -- "${FILES[@]/#/$SRC/}" "$tmp/"
+    trap 'rm -rf -- "$tmp"' EXIT
+    for file in "${FILES[@]}"; do cp -- "$SRC/$file" "$tmp/"; done
     mkdir "$tmp/experimental" "$tmp/panel_ui"
     cp -- "$SRC"/panel_ui/*.py "$tmp/panel_ui/"
     cp -- "$SRC"/experimental/*.py "$tmp/experimental/"
-    chmod 0755 "$tmp/clamav-panel"
-    (cd "$tmp" && find . -type f ! -name MANIFEST -print0 | sort -z | xargs -0 sha256sum > MANIFEST)
-    local hash same
-    hash=$(sha256sum "$tmp/MANIFEST" | cut -c1-12)
-    same=$(cd "$LIB" && ls -d -- *-"$hash" 2>/dev/null | head -n1 || true)
-    if [ -n "$same" ]; then
-        # Ta sama treść jest już zainstalowana: tylko przełączenie.
-        version=$same
-        rm -rf "$tmp"
+    chmod 0755 "$tmp/clamav-panel" "$tmp/zainstaluj.sh"
+    (cd "$tmp" && find . -type f ! -name MANIFEST -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > MANIFEST)
+    hash=$(sha256sum < "$tmp/MANIFEST")
+    hash=${hash:0:12}
+    current=$(readlink "$LIB/current" || :)
+    for dir in "$LIB"/*-"$hash"; do
+        if valid_version "${dir##*/}" 2>/dev/null; then
+            version=${dir##*/}
+            break
+        fi
+    done
+    if [[ -n $version ]]; then
+        rm -rf -- "$tmp"
     else
         version=$(date +%Y%m%d-%H%M%S)-$hash
+        while [[ -e $LIB/$version || -L $LIB/$version ]]; do
+            version=$(date +%Y%m%d-%H%M%S)-$RANDOM-$hash
+        done
         chmod -R go-w "$tmp"
-        chmod 0755 "$tmp" "$tmp/experimental" "$tmp/panel_ui"
         mv -T "$tmp" "$LIB/$version"
     fi
     trap - EXIT
-    if [ "$(readlink "$LIB/current" 2>/dev/null)" = "$version" ]; then
-        echo "Wersja $version jest już bieżąca"
-        return
+    if [[ $current != "$version" ]]; then
+        if valid_version "$current" 2>/dev/null; then switch "$current" previous; fi
+        switch "$version" current
     fi
-    if [ -L "$LIB/current" ]; then
-        switch "$(readlink "$LIB/current")" previous
-    fi
-    switch "$version" current
-    # argv[0] "clamav-panel": menedżery zadań dopasowują proces do .desktop po pierwszym słowie wiersza poleceń
-    printf '#!/bin/bash\nexec -a clamav-panel python3 "%s/current/clamav-panel" "$@"\n' "$LIB" > "$BIN.new"
-    chmod 0755 "$BIN.new"
-    mv -T "$BIN.new" "$BIN"
-    sed "s|^Exec=.*|Exec=\"$BIN\"|" "$SRC/clamav-panel.desktop" > "$APP.new"
-    mv -T "$APP.new" "$APP"
+    launchers
     prune
-    echo "Zainstalowano $version"
-}
-
-prune() {  # zostają: current, previous i wersje, w których coś pracuje
-    local keep_c keep_p dir
-    keep_c=$(readlink "$LIB/current" 2>/dev/null || true)
-    keep_p=$(readlink "$LIB/previous" 2>/dev/null || true)
-    for dir in "$LIB"/*/; do
-        dir=${dir%/}
-        case "$(basename "$dir")" in "$keep_c"|"$keep_p"|current|previous) continue ;; esac
-        in_use "$dir" || rm -rf -- "$dir"
-    done
+    if [[ $current == "$version" ]]; then echo "Wersja $version jest już bieżąca. Odświeżono skróty."
+    else echo "Zainstalowano $version"; fi
 }
 
 rollback() {
@@ -98,9 +178,11 @@ rollback() {
     local cur prev
     cur=$(readlink "$LIB/current")
     prev=$(readlink "$LIB/previous")
-    [ -d "$LIB/$prev" ] || die "brak katalogu poprzedniej wersji"
+    valid_version "$prev" || die "poprzednia wersja nie przeszła kontroli"
     switch "$prev" current
     switch "$cur" previous
+    mkdir -p "$(dirname "$BIN")" "$(dirname "$APP")"
+    launchers
     echo "Przywrócono $prev (poprzednia: $cur). Działający monitor korzysta z wersji, w której go uruchomiono."
 }
 
@@ -108,7 +190,8 @@ status() {
     [ -L "$LIB/current" ] || die "panel nie jest zainstalowany"
     echo "current: $(readlink "$LIB/current")"
     echo "previous: $(readlink "$LIB/previous" 2>/dev/null || echo brak)"
-    (cd "$LIB/current" && sha256sum --quiet -c MANIFEST) || die "sumy kontrolne niezgodne: zainstaluj ponownie albo wycofaj"
+    valid_version "$(readlink "$LIB/current")" || die "uszkodzona wersja, ponów instalację lub wycofaj"
+    [[ -x $BIN && -f $APP ]] || die "brak skrótów, ponów instalację"
     echo "sumy kontrolne: zgodne"
     if [ -f "$PENDING" ]; then
         echo "autostart: oczekuje na przeładowanie systemd ($(cat "$PENDING")), ponów: ./zainstaluj.sh autostart $(cat "$PENDING")"
@@ -183,10 +266,51 @@ EOF
     esac
 }
 
+uninstall() {
+    local dir link target state
+    local background="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/clamav-panel-background.desktop"
+    state=$("$SYSTEMCTL" --user show -p ActiveState --value "$UNIT" 2>/dev/null || :)
+    case "$state" in
+        active|activating|deactivating|reloading) die "zatrzymaj monitor użytkownika w panelu i ponów odinstalowanie" ;;
+    esac
+    for dir in "$LIB"/*; do
+        managed "$dir" || continue
+        if in_use "$dir"; then die "wersja w użyciu: $dir. Zamknij panel i monitor, przejdź do katalogu projektu i ponów."; fi
+    done
+    if [[ -e $UNIT_FILE || -L $UNIT_FILE ]]; then
+        [[ -f $UNIT_FILE && ! -L $UNIT_FILE ]] &&
+            grep -Fxq "ExecStart=/usr/bin/python3 -B -m experimental.runner --bind $UNIT" "$UNIT_FILE" ||
+            die "nierozpoznany plik usługi: $UNIT_FILE"
+    fi
+    autostart off
+    if [[ -f $background && ! -L $background ]] &&
+       grep -Fxq "Exec=\"$desktop_bin\" --background" "$background"; then
+        rm -- "$background"
+    fi
+    if [[ -f $APP && ! -L $APP ]] && grep -Fxq "Exec=\"$desktop_bin\"" "$APP"; then rm -- "$APP"; fi
+    if [[ -f $BIN && ! -L $BIN ]] && grep -Fq 'exec -a clamav-panel python3 ' "$BIN"; then rm -- "$BIN"; fi
+    for link in "$LIB/current" "$LIB/previous"; do
+        [[ -L $link ]] || continue
+        target=$(readlink "$link")
+        if [[ $target != */* ]] && managed "$LIB/$target"; then unlink "$link"; fi
+    done
+    prune
+    rmdir "$LIB" 2>/dev/null || :
+    if [[ -e $LIB || -e $BIN || -e $APP || -e $background ]]; then
+        echo "Pozostawiono dodatkowe lub nierozpoznane pliki. Sprawdź $LIB, $BIN, $APP i $background." >&2
+    fi
+    echo "Odinstalowano panel. Zachowano historię, ustawienia i kwarantannę. Usługi systemowe pozostały bez zmian."
+}
+
+[[ $HOME == /* && $HOME != / ]] || die "nieprawidłowy katalog domowy"
+[[ ! -L $LIB ]] || die "katalog wersji jest dowiązaniem: $LIB"
 case "${1:-install}" in
-install) install ;;
-rollback) rollback ;;
-status) status ;;
-autostart) autostart "${2:-}" ;;
-*) die "nieznane polecenie: $1" ;;
+    check) check_dependencies ;;
+    install) install ;;
+    rollback) rollback ;;
+    status) status ;;
+    uninstall) uninstall ;;
+    autostart) autostart "${2:-}" ;;
+    -h|--help|help) echo "Użycie: ./zainstaluj.sh [check|install|status|rollback|autostart on|off|uninstall]" ;;
+    *) die "nieznane polecenie: $1" ;;
 esac
