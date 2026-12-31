@@ -56,11 +56,20 @@ Aby usunąć panel, zatrzymaj w nim monitor użytkownika, zamknij panel z zasobn
 
 Polecenie `./zainstaluj.sh check` tylko sprawdza dostępność narzędzi i import modułów Pythona. Nie sprawdza stanu usług ani aktualności baz wirusów.
 
-Na Fedorze `./zainstaluj.sh install` wyświetla listę brakujących **wymaganych** pakietów i pyta o zgodę na ich instalację. Wpisz `tak` lub `t`, aby uruchomić `sudo dnf install -y` dla wskazanych pakietów i ich zależności. DNF nie pyta ponownie o zatwierdzenie transakcji. System może poprosić o hasło. Uruchom sam skrypt bez `sudo`.
+Instalator wybiera menedżer pakietów na podstawie `/etc/os-release` lub `/usr/lib/os-release`.
 
-Enter, odmowa lub brak odpowiedzi pomijają instalację pakietów. Jeśli po ponownej kontroli nadal brakuje wymaganych narzędzi, instalator zatrzyma się przed zapisaniem panelu. Gdy brakuje tylko narzędzi opcjonalnych, instalacja panelu może być kontynuowana.
+| Rodzina dystrybucji | Menedżer pakietów |
+| --- | --- |
+| Fedora i pochodne RHEL | DNF |
+| Debian, Ubuntu, Linux Mint | APT (`apt-get`) |
+| Arch Linux, Manjaro | Pacman |
+| openSUSE | Zypper |
 
-Polecenie `./zainstaluj.sh install-deps` uzupełnia same zależności. Pyta osobno o pakiety wymagane i opcjonalne. Dostępność pakietów, w tym OpenSnitch, zależy od włączonych repozytoriów. Skrypt nie dodaje repozytoriów.
+**Ograniczenia poza Fedorą.** Obsługa menedżera pakietów dotyczy instalacji zależności. Panel nadal sprawdza aktualizacje przez DNF i korzysta z konfiguracji Fedory, w tym z `clamd@scan` oraz `/etc/clamd.d/scan.conf`. Na innych dystrybucjach status usług, monitor i funkcje administracyjne mogą działać nieprawidłowo. W nieznanym systemie instalator pozostawia dobór pakietów użytkownikowi.
+
+Uruchom `./zainstaluj.sh install` bez `sudo`. Przed instalacją brakujących **wymaganych** pakietów skrypt wyświetli ich listę i zapyta o zgodę. Wpisz `tak` lub `t`, aby uruchomić menedżer pakietów przez `sudo` z automatycznym zatwierdzeniem transakcji. System może poprosić o hasło. Enter, odmowa lub brak odpowiedzi pomijają instalację pakietów. Skrypt ponownie sprawdzi zależności i zatrzyma się przed zapisaniem panelu, jeśli nadal brakuje wymaganych narzędzi.
+
+Polecenie `./zainstaluj.sh install-deps` uzupełnia same zależności. Pyta osobno o pakiety wymagane i opcjonalne. Dostępność pakietów zależy od wersji systemu i włączonych repozytoriów. Instalator nie dodaje repozytoriów. Przy dostępnym `apt-cache` pomija opcjonalne pakiety bez kandydata w lokalnym indeksie APT. Brak opcjonalnych narzędzi nie blokuje instalacji panelu.
 
 Do uruchomienia i podstawowego skanowania wymagane są Bash, Python 3.10 lub nowszy z sqlite3 i PyQt6 (w tym QtSvg i QtNetwork), `clamscan`, `nice`, `ionice` i standardowe narzędzia systemowe.
 

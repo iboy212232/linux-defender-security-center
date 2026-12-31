@@ -48,50 +48,103 @@ in_use() {  # czy któryś proces użytkownika pracuje w katalogu wersji (np. dz
     return 1
 }
 
-# Nazwy pakietów Fedory. Kilka poleceń może pochodzić z jednego pakietu.
+# Wybierz menedżer dystrybucji nawet wtedy, gdy jest ich zainstalowanych kilka.
+detect_manager() {
+    local ID="" ID_LIKE="" distro
+    if [[ -r /etc/os-release ]]; then
+        source /etc/os-release
+    elif [[ -r /usr/lib/os-release ]]; then
+        source /usr/lib/os-release
+    fi
+    for distro in "$ID" $ID_LIKE; do
+        case "$distro" in
+            debian|ubuntu|linuxmint|pop|raspbian) manager=apt-get; install_cmd=(apt-get --no-remove install -y) ;;
+            fedora|rhel|centos|rocky|almalinux) manager=dnf; install_cmd=(dnf install -y) ;;
+            arch|manjaro|endeavouros) manager=pacman; install_cmd=(pacman -S --needed --noconfirm) ;;
+            suse|opensuse*) manager=zypper; install_cmd=(zypper --non-interactive install) ;;
+            *) continue ;;
+        esac
+        return 0
+    done
+    echo "Nie rozpoznano dystrybucji. Automatyczna instalacja pakietów jest wyłączona." >&2
+}
+
+# Jedno narzędzie może wymagać kilku pakietów. Nazwy pochodzą tylko z tej tabeli.
 package_for() {
-    case "$1" in
-        python3|python3-libs|grep|clamd|opensnitch-ui|dnf) echo "$1" ;;
-        PyQt6) echo python3-pyqt6 ;;
-        clamscan|clamdscan|clamonacc) echo clamav ;;
-        freshclam) echo clamav-freshclam ;;
-        find|xargs) echo findutils ;;
-        ionice|flock|findmnt) echo util-linux-core ;;
-        setpriv|lsblk) echo util-linux ;;
-        systemctl|systemd-run|journalctl) echo systemd ;;
-        pkexec) echo polkit ;;
-        setfacl) echo acl ;;
-        firewall-cmd) echo firewalld ;;
-        opensnitchd) echo opensnitch ;;
-        ss) echo iproute ;;
-        getenforce) echo libselinux-utils ;;
-        smartctl) echo smartmontools ;;
-        *) echo coreutils ;;
+    case "$manager:$1" in
+        apt-get:PyQt6) echo python3-pyqt6 python3-pyqt6.qtsvg ;;
+        apt-get:python3-libs) echo libpython3-stdlib ;;
+        apt-get:clamd|apt-get:clamonacc) echo clamav-daemon ;;
+        apt-get:clamdscan|apt-get:pkexec) echo "$1" ;;
+        apt-get:ionice|apt-get:flock|apt-get:findmnt|apt-get:lsblk) echo util-linux ;;
+        apt-get:ss) echo iproute2 ;;
+        apt-get:opensnitch-ui) echo python3-opensnitch-ui ;;
+        apt-get:getenforce) echo selinux-utils ;;
+        pacman:python3|pacman:python3-libs) echo python ;;
+        pacman:PyQt6) echo python-pyqt6 qt6-svg ;;
+        pacman:opensnitch-ui) echo opensnitch ;;
+        pacman:ss) echo iproute2 ;;
+        pacman:getenforce|zypper:opensnitchd|zypper:opensnitch-ui) return 0 ;;
+        zypper:PyQt6) echo python3-qt6 ;;
+        zypper:python3-libs) echo python3-base ;;
+        zypper:ss) echo iproute2 ;;
+        zypper:getenforce) echo libselinux-tools ;;
+        dnf:ionice|dnf:flock|dnf:findmnt) echo util-linux-core ;;
+        dnf:clamd) echo clamd ;;
+        dnf:ss) echo iproute ;;
+        dnf:getenforce) echo libselinux-utils ;;
+        dnf:PyQt6) echo python3-pyqt6 ;;
+        apt-get:freshclam|dnf:freshclam) echo clamav-freshclam ;;
+        *:python3|*:python3-libs|*:grep|*:opensnitch-ui) echo "$1" ;;
+        *:clamscan|*:clamdscan|*:clamd|*:clamonacc|*:freshclam) echo clamav ;;
+        *:find|*:xargs) echo findutils ;;
+        *:ionice|*:flock|*:findmnt|*:setpriv|*:lsblk) echo util-linux ;;
+        *:systemctl|*:systemd-run|*:journalctl) echo systemd ;;
+        *:pkexec) echo polkit ;;
+        *:setfacl) echo acl ;;
+        *:firewall-cmd) echo firewalld ;;
+        *:opensnitchd) echo opensnitch ;;
+        *:smartctl) echo smartmontools ;;
+        *:nice|*:sha256sum|*:cat|*:unlink|*:mktemp|*:readlink|*:cp|*:mv|*:ln|*:chmod|*:mkdir|*:rm|*:rmdir|*:date|*:dirname) echo coreutils ;;
     esac
 }
 
 offer_packages() {
     local group=$1 cmd pkg answer
     shift
-    local packages=()
+    [[ -n $manager ]] || return 1
+    local packages=() names=()
     for cmd in "$@"; do
-        pkg=$(package_for "$cmd")
-        [[ " ${packages[*]} " == *" $pkg "* ]] || packages+=("$pkg")
+        read -r -a names <<< "$(package_for "$cmd")"
+        if (( ! ${#names[@]} )); then
+            echo "Sprawdź ręcznie dostępność narzędzia $cmd." >&2
+        fi
+        for pkg in "${names[@]}"; do
+            [[ " ${packages[*]} " != *" $pkg "* ]] || continue
+            if [[ $manager == apt-get && $group == opcjonalne ]] && command -v apt-cache >/dev/null; then
+                if ! LC_ALL=C apt-cache policy "$pkg" 2>/dev/null | grep -E 'Candidate: [0-9]' >/dev/null; then
+                    echo "Pomijam $pkg. Brak wersji do instalacji w lokalnym indeksie APT." >&2
+                    continue
+                fi
+            fi
+            packages+=("$pkg")
+        done
     done
-    echo "Pakiety $group dla Fedory: ${packages[*]}" >&2
-    for cmd in dnf sudo; do
+    (( ${#packages[@]} )) || return 1
+    echo "Pakiety $group ($manager): ${packages[*]}" >&2
+    for cmd in "$manager" sudo; do
         if ! command -v "$cmd" >/dev/null; then
             echo "Brak $cmd. Zainstaluj wskazane pakiety ręcznie." >&2
             return 1
         fi
     done
-    printf 'Zainstalować je wraz z zależnościami przez sudo dnf? [t/N] ' >&2
+    printf 'Zainstalować je wraz z zależnościami przez sudo %s? [t/N] ' "$manager" >&2
     if ! IFS= read -r answer; then echo >&2; return 1; fi
     case "${answer,,}" in
         t|tak|y|yes) ;;
         *) echo "Pominięto instalację pakietów." >&2; return 1 ;;
     esac
-    sudo dnf install -y "${packages[@]}" || die "DNF nie zakończył instalacji. Sprawdź komunikat i ponów ./zainstaluj.sh check"
+    sudo "${install_cmd[@]}" "${packages[@]}" || die "$manager nie zakończył instalacji. Sprawdź komunikat i ponów ./zainstaluj.sh check"
     hash -r
 }
 
@@ -113,12 +166,17 @@ detect_dependencies() {
     fi
     for cmd in clamd clamdscan freshclam clamonacc systemctl systemd-run journalctl \
                pkexec setfacl setpriv flock findmnt lsblk firewall-cmd opensnitchd opensnitch-ui \
-               ss dnf getenforce smartctl; do
-        command -v "$cmd" >/dev/null || optional+=("$cmd")
+               ss getenforce smartctl; do
+        command -v "$cmd" >/dev/null || [[ $manager == apt-get && -x /usr/sbin/$cmd ]] || optional+=("$cmd")
     done
 }
 
 check_dependencies() {
+    local manager="" install_cmd=()
+    detect_manager
+    if [[ $manager != dnf ]]; then
+        echo "Panel jest dostosowany do Fedory. Aktualizacje przez DNF, usługi i konfiguracja clamd mogą nie działać." >&2
+    fi
     local mode=${1:-check} required_tools=() optional_tools=()
     detect_dependencies required_tools optional_tools
     if (( ${#required_tools[@]} )); then
