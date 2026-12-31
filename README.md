@@ -31,6 +31,7 @@ Kolejny kafelek to `add_tile(...)` w `Panel.__init__` plus odświeżanie jego te
 Sprawdź [wymagania](#wymagania). W katalogu projektu uruchom instalator jako zwykły użytkownik.
 
     ./zainstaluj.sh check      # sprawdzenie zależności bez instalacji
+    ./zainstaluj.sh install-deps  # doinstaluj pakiety po potwierdzeniu, bez instalowania panelu
     ./zainstaluj.sh            # kopia do ~/.local/lib/clamav-panel/<wersja>, polecenie ~/.local/bin/clamav-panel i wpis menu
     ./zainstaluj.sh uninstall  # usuń program i jego autostart, zachowaj dane
     ./zainstaluj.sh status     # bieżąca i poprzednia wersja, sumy kontrolne
@@ -53,7 +54,13 @@ Aby usunąć panel, zatrzymaj w nim monitor użytkownika, zamknij panel z zasobn
 
 ## Wymagania
 
-Polecenie `./zainstaluj.sh check` i sama instalacja sprawdzają dostępność narzędzi oraz import modułów Pythona. Skrypt nie pobiera pakietów. Brak wymaganych zależności zatrzymuje instalację przed zapisem. Narzędzia opcjonalne mogą być potrzebne do wybranych funkcji. Kontrola nie potwierdza stanu usług ani aktualności baz wirusów.
+Polecenie `./zainstaluj.sh check` tylko sprawdza dostępność narzędzi i import modułów Pythona. Nie sprawdza stanu usług ani aktualności baz wirusów.
+
+Na Fedorze `./zainstaluj.sh install` wyświetla listę brakujących **wymaganych** pakietów i pyta o zgodę na ich instalację. Wpisz `tak` lub `t`, aby uruchomić `sudo dnf install -y` dla wskazanych pakietów i ich zależności. DNF nie pyta ponownie o zatwierdzenie transakcji. System może poprosić o hasło. Uruchom sam skrypt bez `sudo`.
+
+Enter, odmowa lub brak odpowiedzi pomijają instalację pakietów. Jeśli po ponownej kontroli nadal brakuje wymaganych narzędzi, instalator zatrzyma się przed zapisaniem panelu. Gdy brakuje tylko narzędzi opcjonalnych, instalacja panelu może być kontynuowana.
+
+Polecenie `./zainstaluj.sh install-deps` uzupełnia same zależności. Pyta osobno o pakiety wymagane i opcjonalne. Dostępność pakietów, w tym OpenSnitch, zależy od włączonych repozytoriów. Skrypt nie dodaje repozytoriów.
 
 Do uruchomienia i podstawowego skanowania wymagane są Bash, Python 3.10 lub nowszy z sqlite3 i PyQt6 (w tym QtSvg i QtNetwork), `clamscan`, `nice`, `ionice` i standardowe narzędzia systemowe.
 

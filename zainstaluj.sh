@@ -3,6 +3,7 @@
 #
 #   ./zainstaluj.sh check         zależności, bez instalowania pakietów
 #   ./zainstaluj.sh uninstall     usuń program i autostart, zachowaj dane
+#   ./zainstaluj.sh install-deps  uzupełnij zależności po potwierdzeniu
 #   ./zainstaluj.sh [install]     kopia do ~/.local/lib/clamav-panel/<wersja>, przełączenie „current”
 #   ./zainstaluj.sh rollback      powrót do poprzedniej wersji („previous”)
 #   ./zainstaluj.sh status        wersje i kontrola sum kontrolnych bieżącej kopii
@@ -47,27 +48,100 @@ in_use() {  # czy któryś proces użytkownika pracuje w katalogu wersji (np. dz
     return 1
 }
 
-check_dependencies() {
-    local cmd missing=() optional=()
+# Nazwy pakietów Fedory. Kilka poleceń może pochodzić z jednego pakietu.
+package_for() {
+    case "$1" in
+        python3|python3-libs|grep|clamd|opensnitch-ui|dnf) echo "$1" ;;
+        PyQt6) echo python3-pyqt6 ;;
+        clamscan|clamdscan|clamonacc) echo clamav ;;
+        freshclam) echo clamav-freshclam ;;
+        find|xargs) echo findutils ;;
+        ionice|flock|findmnt) echo util-linux-core ;;
+        setpriv|lsblk) echo util-linux ;;
+        systemctl|systemd-run|journalctl) echo systemd ;;
+        pkexec) echo polkit ;;
+        setfacl) echo acl ;;
+        firewall-cmd) echo firewalld ;;
+        opensnitchd) echo opensnitch ;;
+        ss) echo iproute ;;
+        getenforce) echo libselinux-utils ;;
+        smartctl) echo smartmontools ;;
+        *) echo coreutils ;;
+    esac
+}
+
+offer_packages() {
+    local group=$1 cmd pkg answer
+    shift
+    local packages=()
+    for cmd in "$@"; do
+        pkg=$(package_for "$cmd")
+        [[ " ${packages[*]} " == *" $pkg "* ]] || packages+=("$pkg")
+    done
+    echo "Pakiety $group dla Fedory: ${packages[*]}" >&2
+    for cmd in dnf sudo; do
+        if ! command -v "$cmd" >/dev/null; then
+            echo "Brak $cmd. Zainstaluj wskazane pakiety ręcznie." >&2
+            return 1
+        fi
+    done
+    printf 'Zainstalować je wraz z zależnościami przez sudo dnf? [t/N] ' >&2
+    if ! IFS= read -r answer; then echo >&2; return 1; fi
+    case "${answer,,}" in
+        t|tak|y|yes) ;;
+        *) echo "Pominięto instalację pakietów." >&2; return 1 ;;
+    esac
+    sudo dnf install -y "${packages[@]}" || die "DNF nie zakończył instalacji. Sprawdź komunikat i ponów ./zainstaluj.sh check"
+    hash -r
+}
+
+detect_dependencies() {
+    local -n missing=$1 optional=$2
+    local cmd
+    missing=()
+    optional=()
     for cmd in python3 clamscan nice ionice sha256sum find sort xargs cat unlink mktemp readlink \
                cp mv ln chmod mkdir rm rmdir grep date dirname; do
         command -v "$cmd" >/dev/null || missing+=("$cmd")
     done
     if command -v python3 >/dev/null; then
-        python3 -B -c 'import sys; sys.exit(sys.version_info < (3,10))' || missing+=("Python >= 3.10")
-        python3 -B -c 'import sqlite3; from PyQt6 import QtCore, QtGui, QtWidgets, QtNetwork, QtSvg' ||
-            missing+=("Python: sqlite3 i PyQt6 z QtSvg")
+        python3 -B -c 'import sys; sys.exit(sys.version_info < (3,10))' || missing+=(python3)
+        python3 -B -c 'import sqlite3' 2>/dev/null || missing+=(python3-libs)
+        python3 -B -c 'from PyQt6 import QtCore, QtGui, QtWidgets, QtNetwork, QtSvg' 2>/dev/null || missing+=(PyQt6)
+    else
+        missing+=(python3-libs PyQt6)
     fi
     for cmd in clamd clamdscan freshclam clamonacc systemctl systemd-run journalctl \
                pkexec setfacl setpriv flock findmnt lsblk firewall-cmd opensnitchd opensnitch-ui \
                ss dnf getenforce smartctl; do
         command -v "$cmd" >/dev/null || optional+=("$cmd")
     done
-    if (( ${#optional[@]} )); then
-        echo "Brak narzędzi opcjonalnych (część funkcji niedostępna): ${optional[*]}" >&2
+}
+
+check_dependencies() {
+    local mode=${1:-check} required_tools=() optional_tools=()
+    detect_dependencies required_tools optional_tools
+    if (( ${#required_tools[@]} )); then
+        echo "Brak wymaganych zależności (Python minimum 3.10): ${required_tools[*]}" >&2
+        if [[ $mode != check ]] && offer_packages wymagane "${required_tools[@]}"; then
+            detect_dependencies required_tools optional_tools
+        fi
     fi
-    if (( ${#missing[@]} )); then
-        die "brak wymaganych zależności: ${missing[*]}. Uzupełnij je i ponów ./zainstaluj.sh check"
+    if (( ${#optional_tools[@]} )); then
+        echo "Brak narzędzi opcjonalnych (część funkcji niedostępna): ${optional_tools[*]}" >&2
+        if [[ $mode == install-deps ]] && (( ${#required_tools[@]} == 0 )); then
+            if offer_packages opcjonalne "${optional_tools[@]}"; then
+                detect_dependencies required_tools optional_tools
+                if (( ${#optional_tools[@]} )); then
+                    echo "Nadal brakuje narzędzi opcjonalnych: ${optional_tools[*]}" >&2
+                fi
+            fi
+        else
+            echo "Opcjonalne pakiety możesz doinstalować poleceniem ./zainstaluj.sh install-deps" >&2
+        fi
+    fi
+    if (( ${#required_tools[@]} )); then
+        die "brak wymaganych zależności: ${required_tools[*]}. Sprawdź PATH i wersję Pythona lub uruchom ./zainstaluj.sh install-deps"
     fi
     echo "Wymagane zależności są dostępne."
 }
@@ -128,9 +202,9 @@ launchers() {
 }
 
 install() {
-    check_dependencies
     [[ -f $SRC/clamav-panel && -f $SRC/experimental/runner.py && -f $SRC/experimental/ai_settings.py ]] ||
         die "brak plików panelu w $SRC"
+    check_dependencies install
     (cd "$SRC" && python3 -B -c 'import runpy; runpy.run_path("clamav-panel"); from experimental import runner, engine, home') ||
         die "nie można załadować plików panelu i monitora"
     mkdir -p "$LIB" "$(dirname "$BIN")" "$(dirname "$APP")"
@@ -305,12 +379,12 @@ uninstall() {
 [[ $HOME == /* && $HOME != / ]] || die "nieprawidłowy katalog domowy"
 [[ ! -L $LIB ]] || die "katalog wersji jest dowiązaniem: $LIB"
 case "${1:-install}" in
-    check) check_dependencies ;;
+    check|install-deps) check_dependencies "$1" ;;
     install) install ;;
     rollback) rollback ;;
     status) status ;;
     uninstall) uninstall ;;
     autostart) autostart "${2:-}" ;;
-    -h|--help|help) echo "Użycie: ./zainstaluj.sh [check|install|status|rollback|autostart on|off|uninstall]" ;;
+    -h|--help|help) echo "Użycie: ./zainstaluj.sh [check|install-deps|install|status|rollback|autostart on|off|uninstall]" ;;
     *) die "nieznane polecenie: $1" ;;
 esac
