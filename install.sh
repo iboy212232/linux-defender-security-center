@@ -31,7 +31,7 @@ UNIT_LINK="$HOME/.config/systemd/user/default.target.wants/$UNIT"
 # Zmiana zapisana na dysku, ale niepotwierdzona przez daemon-reload (on|off). Czyta go też panel.
 PENDING="$HOME/.config/clamav-panel/autostart-pending"
 SYSTEMCTL=${SYSTEMCTL:-systemctl}
-FILES=(clamav-panel clamav-panel.desktop install.sh)
+FILES=(clamav-panel clamav-panel.desktop install.sh LICENSE)
 
 die() { echo "install.sh: $*" >&2; exit 1; }
 
@@ -255,7 +255,7 @@ valid_version() {
 remove_version() {
     local dir=$1 sum file
     while read -r sum file; do
-        [[ $file =~ ^\./(clamav-panel|clamav-panel\.desktop|(install|zainstaluj)\.sh|apps_baseline\.py|baseline\.py|(experimental|panel_ui)/[a-zA-Z0-9_]+\.py)$ ]] || continue
+        [[ $file =~ ^\./(clamav-panel|clamav-panel\.desktop|LICENSE|(install|zainstaluj)\.sh|apps_baseline\.py|baseline\.py|(experimental|panel_ui)/[a-zA-Z0-9_]+\.py)$ ]] || continue
         rm -f -- "$dir/$file"
     done < "$dir/MANIFEST"
     rm -f -- "$dir/MANIFEST"

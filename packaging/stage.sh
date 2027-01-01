@@ -17,3 +17,6 @@ install -m 644 "$src/clamav-panel.desktop" "$dest/usr/share/applications/clamav-
 install -m 644 "$src/README.md" "$dest/usr/share/doc/clamav-panel/README.md"
 
 install -m 644 "$src/docs/REFERENCE.md" "$dest/usr/share/doc/clamav-panel/REFERENCE.md"
+
+install -d "$dest/usr/share/licenses/clamav-panel"
+install -m 644 "$src/LICENSE" "$dest/usr/share/licenses/clamav-panel/LICENSE"

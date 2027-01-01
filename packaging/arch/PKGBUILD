@@ -4,7 +4,7 @@ pkgver=0.2.1
 pkgrel=1
 pkgdesc='Linux Defender Security Center'
 arch=('any')
-license=('custom:Undeclared')
+license=('custom:MITNC-1.1')
 depends=('python>=3.10' 'python-pyqt6' 'qt6-svg' 'clamav' 'bash' 'coreutils' 'util-linux' 'findutils' 'grep')
 optdepends=('qt6-wayland: sesja Wayland' 'polkit: autoryzacja graficzna')
 package() {
