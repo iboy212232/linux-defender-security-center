@@ -6,10 +6,9 @@ from . import linux
 
 def admin_error(code, message):
     if code == 126:
-        return "Anulowano autoryzację."
+        return 'Authorization has been canceled.'
     if code == 127:
-        return ("Nie udało się wykonać polecenia przez pkexec. Sprawdź uprawnienia "
-                "i czy w sesji graficznej działa agent polkit zgodny z używanym pulpitem.\n" + message.strip()).strip()
+        return ('Failed to execute the command by pkexec. Check the permissions and whether the polkit agent works in the graphics session according to the used desktop.\n' + message.strip()).strip()
     return message.strip()
 
 
@@ -44,8 +43,8 @@ if [ -f "$backup/original" ]; then
 else
   rm -f -- "$file"
 fi
-systemctl daemon-reload && systemctl restart @DAEMON@ || echo "Sprawdź stan silnika po wycofaniu." >&2
-echo "Cofnięto zmianę ustawień gniazda." >&2
+systemctl daemon-reload && systemctl restart @DAEMON@ || echo "Check the engine status after rollback." >&2
+echo "Socket settings change rolled back." >&2
 exit 1
 ''')
 
@@ -54,7 +53,7 @@ def socket_script(address):
     if address.startswith("/var/run/"):
         address = address[4:]
     if not re.fullmatch(r"/run/(?:clamav|clamd|clamd[.]scan)/[A-Za-z0-9_-]+(?:[.](?:sock|ctl))?", address):
-        raise ValueError("Niestandardowe gniazdo clamd. Skonfiguruj dostęp do niego w systemie.")
+        raise ValueError('Custom Clamd socket. Set up access to it in your system.')
     return ENABLE_MT.replace("@SOCKET_DIR@", address.rsplit("/", 1)[0]).replace("@SOCKET@", address)
 
 
@@ -82,7 +81,7 @@ rollback() {
   else
     truncate -s "$previous" "$FP"
   fi
-  reload || echo "Nie udało się przeładować bazy po cofnięciu wyjątku." >&2
+  reload || echo "Could not reload the database after reverting the exception." >&2
 }
 if ! grep -qs "^$h:$sz:" "$FP"; then
   previous=missing
@@ -97,11 +96,11 @@ ok=; for i in $(seq 30); do
   sleep 2
   if clamdscan --fdpass --no-summary --config-file=@CONFIG@ "$src" > /dev/null 2>&1; then ok=1; break; fi
 done
-[ -n "$ok" ] || { echo "clamd nie przeładował listy w 60 s – plik zostaje w kwarantannie." >&2; exit 1; }
+[ -n "$ok" ] || { echo "clamd did not reload the list within 60 seconds. The file remains in quarantine." >&2; exit 1; }
 # zapis z uprawnieniami użytkownika (nie roota): podmienione dowiązania nie dadzą nic ponad to, co i tak może;
 # noclobber = nie nadpisze istniejącego pliku
 setpriv --reuid="$uid" --regid="$gid" --clear-groups sh -c 'umask 077; set -C; cat > "$1"' _ "$dst" < "$src" \
-  || { echo "Nie udało się zapisać pliku na dawnym miejscu (istnieje już lub brak uprawnień)." >&2; exit 2; }
+  || { echo "Could not restore the file to its original location (it already exists or permission was denied)." >&2; exit 2; }
 trap - EXIT HUP INT TERM
 rm -f -- "$src"
 ''')
@@ -112,7 +111,7 @@ APPLY = system_script(r'''
 set -e
 CONF=${CLAM_CONF:-@CONFIG@}; BK=${CLAM_BK:-@BACKUPS@}
 mode=$1; arg=$2
-case "$arg" in *$'\n'*) echo "Niedozwolony znak w ścieżce." >&2; exit 2;; esac
+case "$arg" in *$'\n'*) echo "Invalid character in path." >&2; exit 2;; esac
 if [ "$mode" = rollback ]; then
   case "$arg" in scan.conf.*) ;; *) exit 2;; esac
   case "$arg" in */*|*..*) exit 2;; esac
@@ -151,7 +150,7 @@ case "$mode" in
           print "OnAccessMaxThreads " (n-1)
         } else if (count) print original
       }
-    ' "$cur" > "$new" || { echo "Sprawdź Include i OnAccessMaxThreads w konfiguracji clamd." >&2; exit 2; }
+    ' "$cur" > "$new" || { echo "Check Include and OnAccessMaxThreads in the clamd configuration." >&2; exit 2; }
     ;;
   add) cp "$CONF" "$new"; printf '# clamav-panel: manual OnAccessExcludePath %s\n' "$arg" >> "$new";;
   del) grep -vxF -e "OnAccessExcludePath $arg" -e "# clamav-panel: manual OnAccessExcludePath $arg" "$CONF" > "$new" || [ "$?" = 1 ];;
@@ -162,14 +161,14 @@ case "$mode" in
     awk -v on="$arg" '$1 == "Include" { exit 2 } $1 == "AlertExceedsMax" { next }
          /^# clamav-panel: limity jako brak werdyktu$/ { next } { print }
          END { if (on == "on") { print "# clamav-panel: limity jako brak werdyktu"; print "AlertExceedsMax yes" } }' \
-      "$cur" > "$new" || { echo "Sprawdź Include w konfiguracji clamd." >&2; exit 2; }
+      "$cur" > "$new" || { echo "Check Include in the clamd configuration." >&2; exit 2; }
     ;;
   *) exit 2;;
 esac
 # Ochrona w tle blokuje i przenosi (--move) wykrycia: z AlertExceedsMax trafiałby tam każdy duży plik.
 if grep -Eqi '^[[:space:]]*AlertExceedsMax[[:space:]]+(yes|true|1)' "$new" &&
    { systemctl is-active --quiet @ONACC@ || systemctl is-enabled --quiet @ONACC@; }; then
-  echo "AlertExceedsMax nie może działać razem z ochroną w tle (blokowałaby i przenosiła duże pliki)." >&2
+  echo "AlertExceedsMax cannot be used with background protection (it would block and move large files)." >&2
   exit 2
 fi
 restart_checked() {
@@ -184,10 +183,10 @@ restart_checked() {
 }
 if [ "$mode" = threads ]; then
   if pgrep -x clamdscan >/dev/null; then
-    echo "Trwa skan clamdscan. Zmień profil po zakończeniu skanu." >&2
+    echo "A clamdscan scan is in progress. Change the profile after it finishes." >&2
     exit 2
   else
-    [ "$?" = 1 ] || { echo "Nie można sprawdzić trwających skanów." >&2; exit 2; }
+    [ "$?" = 1 ] || { echo "Could not check for active scans." >&2; exit 2; }
   fi
 fi
 install -m 600 -- "$cur" "$BK/scan.conf.$(date +%Y%m%d-%H%M%S-%N)"
@@ -196,9 +195,9 @@ if cat "$new" > "$CONF" && restart_checked; then
   exit 0
 fi
 if cat "$cur" > "$CONF" && restart_checked; then
-  echo "Zmiana nie powiodła się. Przywrócono poprzednią konfigurację." >&2
+  echo "Change failed. The previous configuration was restored." >&2
 else
-  echo "Nie udało się potwierdzić przywrócenia ochrony. Sprawdź stan usług ClamAV." >&2
+  echo "Could not confirm protection was restored. Check the ClamAV services." >&2
 fi
 exit 1
 ''')
@@ -215,11 +214,11 @@ mkdir -p "$BK"
 exec 9>"$BK/.panel.lock"
 flock -n 9 || { echo "Trwa zmiana konfiguracji." >&2; exit 2; }
 if grep -Eqi '^[[:space:]]*AlertExceedsMax[[:space:]]+(yes|true|1)' "$CONF"; then
-  echo "Najpierw wyłącz AlertExceedsMax: ochrona w tle blokowałaby i przenosiła duże pliki." >&2
+  echo "Disable AlertExceedsMax first. Background protection would block and move large files." >&2
   exit 2
 fi
 if ! grep -Eqi '^[[:space:]]*(OnAccessIncludePath|OnAccessMountPath)[[:space:]]+[^[:space:]#]' "$CONF"; then
-  echo "Wskaż katalog ochrony w $CONF (OnAccessIncludePath lub OnAccessMountPath)." >&2
+  echo "Set a protected directory in $CONF (OnAccessIncludePath or OnAccessMountPath)." >&2
   exit 2
 fi
 if ! grep -Eqi '^[[:space:]]*(LocalSocket|TCPSocket)[[:space:]]+[^[:space:]#]' "$CONF"; then
@@ -230,19 +229,19 @@ if [ "$1" = start ]; then
   # Część pakietów deklaruje tylko After=, bez Requires=.
   systemctl start @DAEMON@
   systemctl is-active --quiet @DAEMON@ || {
-    echo "Nie działa @DAEMON@. Sprawdź konfigurację i bazy sygnatur." >&2
+    echo "@DAEMON@ is not running. Check the configuration and signature databases." >&2
     exit 1
   }
   # Sam stan active i nasłuchujące gniazdo nie gwarantują załadowania bazy.
   if ! printf 'ClamAV Panel\n' | timeout 75 clamdscan --config-file="$CONF" --no-summary - >/dev/null; then
-    echo "Silnik nie ukończył skanu kontrolnego. Sprawdź clamdscan, aktualność i podpisy baz oraz journalctl -u @DAEMON@." >&2
+    echo "The engine did not finish the test scan. Check clamdscan, database freshness and signatures, and journalctl -u @DAEMON@." >&2
     exit 1
   fi
 fi
 systemctl "$1" @ONACC@
 if [ "$1" = start ]; then
   systemctl is-active --quiet @ONACC@ || {
-    echo "Usługa @ONACC@ nie działa. Sprawdź journalctl -u @ONACC@." >&2
+    echo "The @ONACC@ service is not running. Check journalctl -u @ONACC@." >&2
     exit 1
   }
 fi

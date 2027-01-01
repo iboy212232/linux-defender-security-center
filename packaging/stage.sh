@@ -15,3 +15,5 @@ LAUNCH
 chmod 755 "$dest/usr/bin/clamav-panel"
 install -m 644 "$src/clamav-panel.desktop" "$dest/usr/share/applications/clamav-panel.desktop"
 install -m 644 "$src/README.md" "$dest/usr/share/doc/clamav-panel/README.md"
+
+install -m 644 "$src/docs/REFERENCE.md" "$dest/usr/share/doc/clamav-panel/REFERENCE.md"

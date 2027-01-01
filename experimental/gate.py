@@ -24,10 +24,10 @@ class ClamdEngine:
             while not data.endswith(b"\0"):
                 block = sock.recv(1024)
                 if not block or len(data) + len(block) > 4096:
-                    raise OSError("Niepełna odpowiedź VERSION")
+                    raise OSError('Incomplete response VERSION')
                 data.extend(block)
             if not data.startswith(b"ClamAV ") or data.count(0) != 1:
-                raise OSError("Niepoprawna wersja")
+                raise OSError('Invalid version')
             return bytes(data)
 
     def scan(self, fd):
@@ -48,7 +48,7 @@ class Gate:
                 or not math.isfinite(timeout) or not 0 < timeout <= threading.TIMEOUT_MAX
                 or not math.isfinite(cooldown) or cooldown < 0
                 or type(cache_size) is not int or cache_size < 0 or max_bytes < 1):
-            raise ValueError("Nieprawidłowa konfiguracja")
+            raise ValueError('Invalid configuration')
         self.engine, self.timeout, self.policy, self.cooldown = engine, timeout, policy, cooldown
         self.clock = clock or time.monotonic
         self.slots = threading.BoundedSemaphore(workers)

@@ -1,8 +1,8 @@
 # Budowanie z rozpakowanego drzewa źródeł projektu.
 pkgname=clamav-panel
-pkgver=0.1.1
+pkgver=0.2.0
 pkgrel=1
-pkgdesc='Graficzny panel bezpieczeństwa ClamAV'
+pkgdesc='Linux Defender Security Center'
 arch=('any')
 license=('custom:Undeclared')
 depends=('python>=3.10' 'python-pyqt6' 'qt6-svg' 'clamav' 'bash' 'coreutils' 'util-linux' 'findutils' 'grep')

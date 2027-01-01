@@ -56,7 +56,7 @@ def write_private(path, data):
     path.parent.mkdir(mode=0o700, exist_ok=True)
     info = path.parent.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise PermissionError("Katalog stanu musi być prywatny")
+        raise PermissionError('The status directory must be private')
     with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as tmp:
         try:
             json.dump(data, tmp, allow_nan=False)
@@ -122,42 +122,42 @@ class Session:
         while not data.endswith(b"\0"):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise TimeoutError("Brak odpowiedzi clamd")
+                raise TimeoutError('No response Clamd')
             self.sock.settimeout(remaining)
             block = self.sock.recv(4096)
             if not block:
-                raise ConnectionResetError("Zamknięto sesję")
+                raise ConnectionResetError('Closed session')
             data.extend(block)
             if len(data) > 65536:
-                raise OSError(errno.EPROTO, "Za długa odpowiedź")
+                raise OSError(errno.EPROTO, 'Too long to answer.')
         prefix = f"{self.number}: ".encode()
         if not data.startswith(prefix) or data.count(0) != 1:
-            raise OSError(errno.EPROTO, "Niepoprawna ramka sesji")
+            raise OSError(errno.EPROTO, 'Invalid session frame')
         return bytes(data[len(prefix):-1])
 
     def scan(self, fd, *, reply_timeout=None):
         try:
             if self.aborted:
-                raise OSError(errno.ECANCELED, "Sesja przerwana")
+                raise OSError(errno.ECANCELED, 'Session interrupted')
             if self.sock is None:
                 self.sock = self.connect()
                 if self.aborted:
-                    raise OSError(errno.ECANCELED, "Przerwano łączenie")
+                    raise OSError(errno.ECANCELED, 'Connection interrupted')
                 self.connections += 1
                 self.sock.settimeout(self.timeout)
                 self.sock.sendall(b"zIDSESSION\0zPING\0")
                 self.number = 1
                 if self.reply(reply_timeout) != b"PONG":
-                    raise OSError(errno.EPROTO, "Brak PONG")
+                    raise OSError(errno.EPROTO, 'No PONG')
             self.sock.settimeout(self.timeout)
             self.sock.sendall(b"zFILDES\0")
             if socket.send_fds(self.sock, [b"\0"], [fd]) != 1:
-                raise OSError(errno.EIO, "Nie przekazano deskryptora")
+                raise OSError(errno.EIO, 'File descriptor was not passed')
             self.number += 1
             reply = self.reply(reply_timeout)
             match = re.fullmatch(rb"fd\[\d+\]: (OK|.+ FOUND)", reply)
             if not match:
-                raise OSError(errno.EPROTO, "Brak werdyktu")
+                raise OSError(errno.EPROTO, 'No verdict')
             return None if match[1] == b"OK" else match[1].decode(errors="replace")
         except OSError:
             self.close()
@@ -249,12 +249,12 @@ class Monitor:
         # versions: wykrycie niesie wersję obiektu ze skanu (dla kwarantanny).
         self.versions = versions
         if min(capacity, max_dirs, max_bytes) < 1:
-            raise ValueError("Limity muszą być dodatnie")
+            raise ValueError('The limits must be positive.')
         # Względne ścieżki jako krotki komponentów bajtowych. Wykluczony katalog to całe poddrzewo.
         self.exclude = frozenset(tuple(item) for item in exclude)
         if () in self.exclude or any(not item or b"/" in item or item in (b".", b"..")
                                      for path in self.exclude for item in path):
-            raise ValueError("Niepoprawne wykluczenie")
+            raise ValueError('Incorrect exclusion')
         self.eco = LoadLimit() if eco else None
         self.quiet = eco and quiet
         self.grouped = eco and grouped
@@ -273,9 +273,9 @@ class Monitor:
         self.session = session
         self.sessions = [session, *extra_sessions]
         if archive_session is not None and (not eco or any(archive_session is s for s in self.sessions)):
-            raise ValueError("Archiwa wymagają osobnej sesji w trybie eco")
+            raise ValueError('Archives require a separate session in eco mode')
         if len(self.sessions) > 4 or len(set(map(id, self.sessions))) != len(self.sessions):
-            raise ValueError("Wymagane 1–4 niezależne sesje")
+            raise ValueError('1–4 independent sessions are required')
         self.available = list(reversed(self.sessions))
         self.pool = None
         self.latency = 0.0
@@ -304,7 +304,7 @@ class Monitor:
 
     def __enter__(self):
         if os.geteuid() == 0:
-            raise PermissionError("Prototyp nie obsługuje uruchamiania jako root")
+            raise PermissionError('Prototype does not support root startup')
         self.base = os.open(self.root, DIR)
         try:
             self.device = os.fstat(self.base).st_dev
@@ -359,7 +359,7 @@ class Monitor:
         with self.lock:
             self.stats["peak_fds_sample"] = max(n, self.stats["peak_fds_sample"])
         if self.limit != resource.RLIM_INFINITY and n + 12 + 3 * (len(self.sessions)-1) > self.limit:
-            raise OSError(errno.EMFILE, "Brak zapasu deskryptorów")
+            raise OSError(errno.EMFILE, 'No backup of descriptors')
 
     @contextmanager
     def directory(self, parts, *, listing=True):
@@ -373,13 +373,13 @@ class Monitor:
         try:
             for name in parts:
                 if name in (b"", b".", b"..") or b"/" in name:
-                    raise ValueError("Błędny komponent")
+                    raise ValueError('Incorrect component')
                 child = os.open(name, DIR, dir_fd=fd)
                 if fd != self.base:
                     os.close(fd)
                 fd = child
                 if os.fstat(fd).st_dev != self.device:
-                    raise OSError(errno.EXDEV, "Inne urządzenie")
+                    raise OSError(errno.EXDEV, 'Other device')
             yield fd
         finally:
             if fd != self.base:
@@ -387,7 +387,7 @@ class Monitor:
 
     def reset_watches(self, rescan=False):
         if not os.path.samestat(os.fstat(self.base), os.stat(self.root, follow_symlinks=False)):
-            raise RuntimeError("Zmieniono katalog główny eksperymentu")
+            raise RuntimeError('The main directory of the experiment has been changed')
         if self.cursor:
             self.cursor.close()
             self.cursor = None
@@ -431,9 +431,9 @@ class Monitor:
 
     def register(self, fd, parts):
         if len(self.watches) >= self.max_dirs and parts not in self.by_path:
-            raise RuntimeError("Limit katalogów. Obserwacja niepełna")
+            raise RuntimeError('Folder Limit. Observation incomplete')
         mask = CLOSE_WRITE | MOVED_TO | CREATE | DELETE_SELF | MOVE_SELF
-        wd = checked(LIBC.inotify_add_watch(self.notify, f"/proc/self/fd/{fd}".encode(), mask))
+        wd = checked(LIBC.inotify_add_watch(self.notify, f'/proc/self/fd/{fd}'.encode(), mask))
         old = self.watches.get(wd)
         if old is not None and old != parts:
             self.retire(wd, removed=True)
@@ -472,7 +472,7 @@ class Monitor:
         if self.excluded(parts):
             return
         if len(self.todo) >= self.max_dirs and parts not in self.todo:
-            raise RuntimeError("Limit katalogów oczekujących. Obserwacja niepełna")
+            raise RuntimeError('Limit of waiting directories. Observation incomplete')
         self.todo[parts] = rescan or self.todo.get(parts, False)
 
     def entries(self, parts, rescan):
@@ -578,7 +578,7 @@ class Monitor:
                 self.retire(wd, removed=bool(mask & IGNORED))
             return
         if not name or name in (b".", b"..") or b"/" in name:
-            raise ValueError("Niepoprawna nazwa zdarzenia")
+            raise ValueError('Invalid event name')
         path = self.watches[wd] + (name,)
         if mask & ISDIR:
             if mask & (CREATE | MOVED_TO):
@@ -739,7 +739,7 @@ class Monitor:
             self.stats["found_changed"] += 1
         if self.versions:
             review = (review[0] if review else ("", False), current)
-        self.emit(path, "found", verdict + " (plik zmienił się po skanie)", *review)
+        self.emit(path, "found", verdict + ' (file changed after scan)', *review)
 
     def scan(self, path, expected, session=None):
         archive = self.eco and expected and expensive(path, expected)
@@ -761,9 +761,9 @@ class Monitor:
                         info = os.fstat(fd)
                         current = version(info)
                         if not stat.S_ISREG(info.st_mode) or info.st_dev != self.device:
-                            raise OSError(errno.EXDEV, "Nieobsługiwany plik")
+                            raise OSError(errno.EXDEV, 'Unsupported File')
                         if info.st_size > self.max_bytes:
-                            raise OSError(errno.EFBIG, "Plik przekracza limit")
+                            raise OSError(errno.EFBIG, 'File exceeds limit')
                         with self.lock:
                             if expected and expected != current:
                                 self.stats["superseded"] += 1
@@ -786,7 +786,7 @@ class Monitor:
                         else:
                             verdict = engine.scan(fd)
                         if limit_exceeded(verdict):
-                            raise OSError(errno.EFBIG, "Przekroczony limit analizy clamd")
+                            raise OSError(errno.EFBIG, 'Oversized Clamd Analysis Limit')
                         if sample:
                             self.sample_fds()
                         scanning = False
@@ -809,7 +809,7 @@ class Monitor:
                                 self.changed_found(path, (verdict, current, review))
                                 if attempt:
                                     return
-                            raise OSError(errno.ESTALE, "Zmiana podczas analizy")
+                            raise OSError(errno.ESTALE, 'Change during analysis')
                     finally:
                         os.close(fd)
             except FileNotFoundError as exc:
@@ -1008,7 +1008,7 @@ class Monitor:
     def step(self, batch=128):
         """Jedna porcja zdarzeń i pracy. False oznacza pustą kolejkę w chwili odczytu."""
         if batch < 1:
-            raise ValueError("Nieprawidłowa partia")
+            raise ValueError('Invalid batch')
         try:
             data = os.read(self.notify, 65536)
         except BlockingIOError:
@@ -1032,7 +1032,7 @@ class Monitor:
         if self.recheck:
             if not self.automatic_rescan:
                 reasons = sorted(k[8:] for k in self.stats if k.startswith("recheck_"))
-                raise RuntimeError("Utrata zdarzeń (%s). Wymagany osobny skan uzupełniający." % ", ".join(reasons))
+                raise RuntimeError('Loss of events (%s). A separate supplementary scan is required.' % ", ".join(reasons))
             if self.running:
                 self.collect(.005)
                 return True

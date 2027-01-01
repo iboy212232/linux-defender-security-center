@@ -1,7 +1,7 @@
 Name:           clamav-panel
-Version:        0.1.1
+Version:        0.2.0
 Release:        1%{?dist}
-Summary:        Graficzny panel bezpieczeństwa ClamAV
+Summary:        Linux Defender Security Center
 License:        LicenseRef-Undeclared
 BuildArch:      noarch
 Source0:        %{name}-%{version}.tar.gz
@@ -19,7 +19,7 @@ Suggests:       polkit
 Suggests:       qt6-qtwayland
 
 %description
-Panel graficzny do skanowania ClamAV i monitorowania stanu ochrony.
+Graphical ClamAV scanning and security monitoring center.
 
 %prep
 %setup -q
@@ -34,3 +34,4 @@ bash packaging/stage.sh "%{buildroot}"
 /usr/lib/clamav-panel
 /usr/share/applications/clamav-panel.desktop
 %doc /usr/share/doc/clamav-panel/README.md
+%doc /usr/share/doc/clamav-panel/REFERENCE.md

@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=Panel bezpieczeństwa
-Comment=ClamAV, zapora i sieć
+Name=Linux Defender Security Center
+Comment=ClamAV, firewall and network security
 Exec=clamav-panel
 Icon=security-high
 Categories=System;Security;

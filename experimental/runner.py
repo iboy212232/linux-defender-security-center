@@ -109,7 +109,7 @@ def single(status):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         lock.close()
-        raise SystemExit("Monitor już działa: druga instancja nie zostanie uruchomiona") from None
+        raise SystemExit('Monitor is already running: the second instance will not be activated') from None
     return lock
 
 
@@ -136,18 +136,18 @@ class Runner:
             except (OSError, ValueError) as exc:
                 self.counts["quarantine_failed"] += 1
                 # Np. dowiązania twarde albo zmiana po skanie: użytkownik musi wiedzieć dlaczego.
-                why = f" Powód: {exc.strerror or exc}" if isinstance(exc, OSError) else f" Powód: {exc}"
+                why = f' Reason: {exc.strerror or exc}' if isinstance(exc, OSError) else f' Reason: {exc}'
         note, muted = review
         if self.notify and (not muted or self.quarantine):
             # Nazwa trafia tylko do lokalnego powiadomienia, nie do pliku stanu.
-            text = f"{name}\n{detail}\n" + ("Przeniesiono do kwarantanny." if moved else "Plik pozostał na miejscu." + why)
+            text = f"{name}\n{detail}\n" + ("They've been transferred to quarantine." if moved else 'The file remained in place.' + why)
             if note:
                 text += "\n" + note
             text = html.escape(text)
             self.children = [p for p in self.children if p.poll() is None]
             try:
                 self.children.append(subprocess.Popen(
-                    ["notify-send", "-u", "critical", "-a", "Panel bezpieczeństwa", "Wykryto zagrożenie", text],
+                    ["notify-send", "-u", "critical", "-a", 'Linux Defender Security Center', 'Hazard detected', text],
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
             except OSError:
                 pass
@@ -206,20 +206,20 @@ def main():
     parser.add_argument("--root", default="/home")
     parser.add_argument("--quarantine", action="store_true")
     parser.add_argument("--no-notify", action="store_true")
-    parser.add_argument("--bind", help="jednostka, z którą kończy pracę prywatny clamd")
+    parser.add_argument("--bind", help='unit with which the private clamd is completed')
     parser.add_argument("--status", default=STATUS, type=Path)
-    parser.add_argument("--store", default=STORE, type=Path, help="katalog kwarantanny")
+    parser.add_argument("--store", default=STORE, type=Path, help='quarantine catalogue')
     parser.add_argument("--exclude-file", default=EXCLUDE, type=Path)
     args = parser.parse_args()
     if os.geteuid() == 0:
-        raise PermissionError("Monitor działa wyłącznie na zwykłym koncie")
+        raise PermissionError('The monitor only works on an ordinary account')
     os.umask(0o077)
     lock = single(args.status)  # noqa: F841 — trzymana do końca procesu
     from .home import plan
     from .engine import engine
     budget = plan()["budget"]
     if not budget:
-        raise RuntimeError("Brak zapasu obserwacji inotify")
+        raise RuntimeError('No innotify backup')
     runner = Runner(args.root, args.status, quarantine=args.quarantine, notify=not args.no_notify,
                     store=args.store)
     cache = detections.CACHE

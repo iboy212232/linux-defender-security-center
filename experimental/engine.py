@@ -38,22 +38,22 @@ def disk_for(root):
     parent = command("lsblk", "-ndo", "PKNAME", source)
     disk = "/dev/" + parent if parent else source
     if not Path(disk).is_block_device():
-        raise RuntimeError("Nie można wyznaczyć dysku dla clamd")
+        raise RuntimeError('Could not set disk for clamd')
     return disk, command("lsblk", "-ndo", "MAJ:MIN", disk)
 
 
 def limits(group, device, controllers):
     cpu = (group / "cpu.max").read_text().split() if "cpu" in controllers else None
     if cpu is not None and cpu != ["15000", "20000"]:
-        raise RuntimeError(f"Brak limitu CPU: {cpu}")
+        raise RuntimeError(f'No CPU limit: {cpu}')
     if "memory" in controllers and (group / "memory.max").read_text().strip() != str(3 * 1024**3):
-        raise RuntimeError("Brak limitu pamięci")
+        raise RuntimeError('No memory limit')
     if device is None:
         return dict(cpu=cpu, device=None, io=[], weight=None)
     io = next((s.split()[1:] for s in (group / "io.max").read_text().splitlines()
                if s.split()[0] == device), [])
     if f"rbps={READ}" not in io or f"wbps={WRITE}" not in io:
-        raise RuntimeError(f"Brak limitu dysku: {io}")
+        raise RuntimeError(f'No disk limit: {io}')
     return dict(cpu=cpu, device=device, io=io, weight=(group / "io.weight").read_text().strip())
 
 
@@ -62,7 +62,7 @@ def engine(root, scratch, extra="", runtime="22min", bind=None, database=DATABAS
     # user@.service często deleguje tylko cpu, memory i pids.
     manager = command("systemctl", "--user", "show", "-p", "ControlGroup", "--value")
     if not manager.startswith("/"):
-        raise RuntimeError("Brak cgroup menedżera użytkownika")
+        raise RuntimeError('No cgroup user manager')
     controllers = (Path("/sys/fs/cgroup") / manager.lstrip("/") / "cgroup.controllers").read_text().split()
     if "io" in controllers:
         # Limit dotyczy dysku z obserwowanymi plikami, nawet gdy gniazdo jest na tmpfs.
@@ -89,19 +89,19 @@ def engine(root, scratch, extra="", runtime="22min", bind=None, database=DATABAS
     try:
         relative = command("systemctl", "--user", "show", unit, "-p", "ControlGroup", "--value")
         if not relative.endswith("/" + unit):
-            raise RuntimeError("Nie odnaleziono cgroup")
+            raise RuntimeError('No cgroup found')
         group = Path("/sys/fs/cgroup") / relative.lstrip("/")
         emit(unit=unit, limits=limits(group, device, controllers))
         connector = partial(connect_at, sock)
         until = time.monotonic() + 100
         while not sock.is_socket():
             if not group.exists() or time.monotonic() > until:
-                raise RuntimeError("Brak gotowości prywatnego clamd")
+                raise RuntimeError('Non-ready private clamd')
             time.sleep(.25)
         with connector() as client:
             client.sendall(b"zPING\0")
             if client.recv(128) != b"PONG\0":
-                raise RuntimeError("Brak PONG")
+                raise RuntimeError('No PONG')
         yield connector, group
         # Przy BindsTo + After systemd zatrzymuje silnik przed monitorem.
         # Końcowy pomiar ma sens tylko w samodzielnym laboratorium.

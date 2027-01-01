@@ -32,7 +32,7 @@ TRIGGER = re.compile(rb"wsf", re.IGNORECASE)
 CHAT = {"event_msg", "response_item", "user", "assistant", "attachment", "system", "api-request-blob",
         "api-request", "data-flow-records", "call-started"}
 CONTEXT = b"jsonl-v1:"
-CONTEXT_NOTE = "Dziennik rozmowy z AI. Po pominięciu nazw rozszerzeń ClamAV nie zgłosił zagrożenia."
+CONTEXT_NOTE = 'AI conversation log. After excluding extension names, ClamAV did not report a threat.'
 
 
 @contextmanager
@@ -42,7 +42,7 @@ def database(directory):
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            raise PermissionError("Nieprywatny plik historii")
+            raise PermissionError('History file is not private')
     finally:
         os.close(fd)
     with closing(sqlite3.connect(path, timeout=0.025)) as db, db:
@@ -67,7 +67,7 @@ def blocks(fd, start, end):
         count = min(end - offset, 65536)
         block = os.pread(fd, count, offset)
         if len(block) != count:
-            raise OSError("Niepełny odczyt")
+            raise OSError('Incomplete reading')
         yield block
 
 
@@ -109,7 +109,7 @@ def check_records(fd, start, end, digest, scan):
                     line, count = TRIGGER.subn(b"   ", line)
                     matches += count
                 if os.write(copy, line + b"\n") != len(line) + 1:
-                    raise OSError("Niepełna kopia")
+                    raise OSError('Incomplete copy')
         if pending or (not start and not matches):
             return False
         os.lseek(copy, 0, os.SEEK_SET)
@@ -145,7 +145,7 @@ def remember(directory, version, path, fd, signature, *, scan=None):
     info = os.fstat(fd)
     size = info.st_size
     name = os.fsdecode(path[-1])
-    note = "Bez wyciszania powyżej 4 MiB" if size > LIMIT else "Brak danych do wyciszenia"
+    note = 'No muting above 4 MiB' if size > LIMIT else 'No data available for muting'
     key = context = None
     candidate = scan is not None and 0 < size <= SESSION_LIMIT and session_file(path, signature, info)
     if candidate or 0 < size <= LIMIT:
@@ -166,7 +166,7 @@ def remember(directory, version, path, fd, signature, *, scan=None):
                     digest.update(part)
                 digest.update(suffix)
                 key = digest.digest()
-                note = "Dziennik JSONL. Sprawdź treść wykrycia." if name.lower().endswith(".jsonl") else ""
+                note = 'JSONL Log. Check the contents of the detection.' if name.lower().endswith(".jsonl") else ""
     if identity(os.fstat(fd)) != identity(info):
         return "", False
     name = "".join(c if c.isprintable() else "?" for c in name)

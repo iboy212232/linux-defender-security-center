@@ -14,9 +14,9 @@ from . import linux, updates
 DB_STALE = 3 * 86400  # baza daily starsza niż 3 dni: freshclam nie działa albo silnik jej nie wczytał
 # Silnik ma 100 s na utworzenie gniazda.
 FIRST_REPORT = 120
-CAUSE_LABELS = {"limits": "przekroczone limity", "changed": "zmiana podczas analizy",
-                "timeout": "przekroczony czas", "engine": "błąd silnika", "access": "odmowa dostępu",
-                "other": "inne"}
+CAUSE_LABELS = {"limits": 'limits exceeded', "changed": 'change during analysis',
+                "timeout": 'time exceeded', "engine": 'Engine error', "access": 'refusal of access',
+                "other": "other"}
 
 
 def monitor_details(path, invocation):
@@ -57,7 +57,7 @@ def monitor_text(path, now=None, *, validated=None):
         finally:
             os.close(fd)
     except FileNotFoundError:
-        return "nie działa"
+        return 'not working'
     except (OSError, ValueError, RecursionError, OverflowError):
         return invalid
     if not isinstance(data, dict):
@@ -73,8 +73,8 @@ def monitor_text(path, now=None, *, validated=None):
     missing = data.get("missing_controllers", [])
     if not isinstance(missing, list) or len(missing) > 3 or any(k not in ("cpu", "memory", "io") for k in missing):
         return invalid
-    gap_labels = {"gap_access": "odmowa dostępu", "gap_device": "inne urządzenie",
-                  "gap_notdir": "ścieżka nie jest katalogiem", "gap_link": "dowiązanie symboliczne"}
+    gap_labels = {"gap_access": 'refusal of access', "gap_device": 'other device',
+                  "gap_notdir": 'path is not a directory', "gap_link": 'symbolic link'}
     for key in (*gap_labels, "watched_dirs", "coverage_gaps", "pending", "deferred", "assigned", "unresolved_scans",
                 "limits_exceeded", "found", "muted", "excluded", "quarantined", "quarantine_failed", "exclusions"):
         value = data.get(key, 0)
@@ -110,54 +110,54 @@ def monitor_text(path, now=None, *, validated=None):
         validated.update(data, stale=age > 60, age=age)
     parts = []
     if data.get("aborted"):
-        parts.append(f"zatrzymany po błędzie ({data.get('error', 'nieznany')}). Ochrona nie działa")
+        parts.append(f"detained after error ({data.get('error', 'unknown')}) Security does not work")
     elif not data["observing"]:
-        return "zakończony"
+        return 'completed'
     elif age > 60:
-        return f"nie odpowiada od {int(age)} s"
+        return f'is not responding to {int(age)} s'
     if data.get("engine_unreachable"):
-        parts.append("silnik monitora nie odpowiada, nowe pliki nie są sprawdzane")
+        parts.append('monitor engine not responding, new files are not checked')
     if data.get("db_unknown"):
-        parts.append("brak daty bazy silnika monitora")
+        parts.append('no date of the monitor engine base')
     if "db_time" in data and current - data["db_time"] > DB_STALE:
-        parts.append(f"nieaktualna baza silnika monitora ({int((current - data['db_time']) // 86400)} dni)")
+        parts.append(f"outdated monitor engine base ({int((current - data['db_time']) // 86400)} days)")
     # Pokrycie i utrata zdarzeń to osobne ostrzeżenia. Pokazuj oba.
     if data.get("events_lost"):
-        parts.append("utracono zdarzenia (" + ", ".join(data.get("lost_reasons", [])) +
-                     "). Zalecany skan uzupełniający")
+        parts.append('event lost (' + ", ".join(data.get("lost_reasons", [])) +
+                     '). Recommended supplementary scan')
     coverage = data.get("coverage")
     if coverage == "registering":
-        parts.append(f"uruchamianie, obserwowane katalogi: {data.get('watched_dirs', 0)}")
+        parts.append(f"startup, observed directories: {data.get('watched_dirs', 0)}")
     if coverage == "partial" and not data.get("coverage_gaps"):
-        parts.append("niepełne pokrycie")
+        parts.append('incomplete coverage')
     if data.get("coverage_gaps"):
         details = ", ".join(f"{label}: {data[k]}" for k, label in gap_labels.items() if data.get(k))
-        parts.append(f"niepełne pokrycie, liczba luk: {data['coverage_gaps']} ({details or 'brak danych o przyczynie'})")
+        parts.append(f"incomplete coverage, number of gaps: {data['coverage_gaps']} ({details or 'no cause data'})")
     if causes:
         # Jedna liczba z rozbiciem: przekroczone limity są częścią plików bez werdyktu, nie dodatkiem.
         details = ", ".join(f"{label}: {causes[k]}" for k, label in CAUSE_LABELS.items() if k in causes)
-        parts.append(f"pliki bez werdyktu: {data['unresolved_scans']} ({details})")
+        parts.append(f"files without verdict: {data['unresolved_scans']} ({details})")
     else:
         # Starszy format stanu bez rozbicia przyczyn.
         if data.get("unresolved_scans"):
-            parts.append(f"pliki bez werdyktu: {data['unresolved_scans']}")
+            parts.append(f"files without verdict: {data['unresolved_scans']}")
         if data.get("limits_exceeded"):
-            parts.append(f"przekroczone limity: {data['limits_exceeded']}")
+            parts.append(f"exceeding the limits: {data['limits_exceeded']}")
     if data.get("found"):
-        parts.append(f"wykrycia: {data['found']}")
+        parts.append(f"detection: {data['found']}")
     if data.get("muted"):
-        parts.append(f"wyciszone wykrycia: {data['muted']}")
+        parts.append(f"silenced detection: {data['muted']}")
     if data.get("quarantined"):
-        parts.append(f"w kwarantannie: {data['quarantined']}")
+        parts.append(f"in quarantine: {data['quarantined']}")
     if data.get("quarantine_failed"):
-        parts.append(f"nieprzeniesione do kwarantanny: {data['quarantine_failed']}")
+        parts.append(f"not brought into quarantine: {data['quarantine_failed']}")
     if data.get("assigned"):
-        parts.append(f"w analizie: {data['assigned']}")
+        parts.append(f"in the analysis: {data['assigned']}")
     if data.get("pending"):
-        parts.append(f"w kolejce: {data['pending']}")
+        parts.append(f"in line: {data['pending']}")
     if data.get("deferred"):
-        parts.append(f"duże pliki czekające na odstęp: {data['deferred']}")
-    return "; ".join(parts) or "działa"
+        parts.append(f"large files waiting for an interval: {data['deferred']}")
+    return "; ".join(parts) or 'works'
 
 
 def scope_text(state, current, configured, digest, now=None):
@@ -165,36 +165,34 @@ def scope_text(state, current, configured, digest, now=None):
     bieżącego procesu; configured: ścieżki wykluczeń z konfiguracji (None = brak odczytu)."""
     lines = []
     if not state or not current:
-        lines.append("Brak aktualnego raportu monitora.")
+        lines.append('No current monitor report.')
     else:
-        coverage = {"complete": "pełne", "partial": "częściowe", "registering": "rejestracja katalogów"}[state["coverage"]]
+        coverage = {"complete": 'full', "partial": 'partial', "registering": 'directory registration'}[state["coverage"]]
         if state.get("coverage_gaps"):
-            coverage += f", luki: {state['coverage_gaps']}"
+            coverage += f", gaps: {state['coverage_gaps']}"
         root = state.get("root")
-        lines.append(f"Katalog główny: {root or 'brak danych (starszy format raportu)'} • "
-                     f"obserwowane katalogi: {state.get('watched_dirs', 0)} • pokrycie: {coverage}")
-        fallback = {"cpu": "niski priorytet CPU bez limitu procentowego",
-                    "memory": "limit przestrzeni adresowej 3 GiB zamiast limitu pamięci grupy",
-                    "io": "niski priorytet I/O bez limitu transferu"}
+        lines.append(f"Main directory: {root or 'no data (older report format)'} • directories observed: {state.get('watched_dirs', 0)} • cover: {coverage}")
+        fallback = {"cpu": 'low CPU priority without a percentage limit',
+                    "memory": 'address space limit 3 GiB instead of group memory limit',
+                    "io": 'Low I/O priority without a transfer limit'}
         if state.get("missing_controllers"):
-            lines.append("Ograniczenia silnika przy bieżących ustawieniach systemd — "
+            lines.append('Engine limitations for the current systemd settings '
                          + ", ".join(fallback[key] for key in state["missing_controllers"]))
         stamp = time.strftime("%H:%M:%S", time.localtime(state["time"]))
         age = int(state["age"])
-        lines.append(f"Raport: {stamp} ({age} s temu" + (", nieaktualny)" if state["stale"] else ")"))
-        lines.append(f"Kolejka: {state.get('pending', 0)}, w analizie: {state.get('assigned', 0)} • "
-                     f"pliki bez werdyktu: {state.get('unresolved_scans', 0)}")
+        lines.append(f'Report: {stamp} ({age} tho' + (", nieaktualny)" if state["stale"] else ")"))
+        lines.append(f"Queue: {state.get('pending', 0)}, in the analysis: {state.get('assigned', 0)} • files without verdict: {state.get('unresolved_scans', 0)}")
         if "exclusions" in state:
-            lines.append(f"Wykluczenia wczytane przez monitor: {state['exclusions']}")
+            lines.append(f"Exclusions loaded by the monitor: {state['exclusions']}")
         else:
-            lines.append("Wykluczenia wczytane przez monitor: brak danych (starszy format raportu)")
+            lines.append('Exclusions loaded by the monitor: no data (older report format)')
     if configured is None:
-        lines.append("Wykluczenia w konfiguracji: nie udało się odczytać")
+        lines.append('Exclusions in configuration: failed to read')
     else:
-        shown = ", ".join(configured[:10]) + (f" i {len(configured) - 10} więcej" if len(configured) > 10 else "")
-        lines.append(f"Wykluczenia w konfiguracji: {shown or 'brak'}")
+        shown = ", ".join(configured[:10]) + (f' i {len(configured) - 10} more' if len(configured) > 10 else "")
+        lines.append(f"Exclusions in configuration: {shown or 'unknown'}")
         if current and state.get("exclusions_digest") and state["exclusions_digest"] != digest:
-            lines.append("Zmiany wykluczeń zaczną obowiązywać po ponownym uruchomieniu monitora.")
+            lines.append('Changes in exclusion will start when the monitor is restarted.')
     return "\n".join(lines)
 
 
@@ -220,11 +218,11 @@ def check_level(result):
 
 def summary(issues):
     level = max((severity for severity, _ in issues), default=Level.OK)
-    title = {Level.OK: "Wszystko w porządku", Level.PENDING: "Trwa sprawdzanie",
-             Level.UNKNOWN: "Niepełne dane o bezpieczeństwie", Level.ERROR: "Wymaga uwagi"}[level]
+    title = {Level.OK: "Everything's fine.", Level.PENDING: 'Checking ongoing',
+             Level.UNKNOWN: 'Incomplete security data', Level.ERROR: 'Needs attention'}[level]
     details = [text for severity, text in sorted(issues, key=lambda pair: pair[0], reverse=True)
                if severity != Level.OK]
-    return level, title, " · ".join(details) or "Wszystkie zabezpieczenia działają."
+    return level, title, " · ".join(details) or "All security's working."
 
 
 def monitor_summary(running, invocation, state, report, started=None, now=None):
@@ -233,54 +231,54 @@ def monitor_summary(running, invocation, state, report, started=None, now=None):
     started: czas wejścia jednostki w stan aktywny (time.monotonic()).
     """
     if running is None:
-        return "Brak danych o monitorze", Level.UNKNOWN
+        return 'No monitor data available', Level.UNKNOWN
     if not running:
         if state.get("aborted"):
-            return "Monitor zatrzymany po błędzie", Level.ERROR
-        return "Monitor wyłączony", Level.ERROR
+            return 'Monitor stopped after error', Level.ERROR
+        return 'Monitor disabled', Level.ERROR
     if not state and report == "nieczytelny stan":
-        return "Nieczytelny stan monitora", Level.UNKNOWN
+        return 'Unreadable condition of monitor', Level.UNKNOWN
     if not invocation:
-        return "Brak identyfikatora procesu monitora", Level.UNKNOWN
+        return 'No monitor process identifier', Level.UNKNOWN
     if state.get("invocation") != invocation:
         if started is None:
-            return "Brak czasu startu monitora", Level.UNKNOWN
+            return 'No monitor start time', Level.UNKNOWN
         if (time.monotonic() if now is None else now) - started > FIRST_REPORT:
-            return "Brak raportu monitora", Level.ERROR
-        return "Uruchamianie monitora", Level.PENDING
+            return 'No monitor report', Level.ERROR
+        return 'Activating the Monitor', Level.PENDING
     # Raport bieżącego procesu: wszystkie problemy naraz, wykrycie zawsze pierwsze.
     problems = []
     if state.get("found") or state.get("quarantine_failed"):
-        problems.append("Monitor wykrył zagrożenia")
+        problems.append('The monitor detected threats.')
     if state.get("events_lost"):
-        problems.append("Monitor utracił zdarzenia")
+        problems.append('Monitor lost events')
     if state.get("aborted") or not state["observing"]:
-        problems.append("Obserwacja zatrzymana")
+        problems.append('Inhibited observation')
     if state["stale"]:
-        problems.append("Monitor nie odpowiada")
+        problems.append('Monitor not responding')
     if state["coverage"] == "partial" or state.get("coverage_gaps"):
-        problems.append("Niepełne pokrycie monitora")
+        problems.append('Incomplete monitor coverage')
     if state.get("engine_unreachable"):
-        problems.append("Silnik monitora nie odpowiada")
+        problems.append('Monitor engine not responding')
     if state.get("db_unknown") or "db_time" in state and time.time() - state["db_time"] > DB_STALE:
-        problems.append("Nieaktualna baza monitora")
+        problems.append('Out of date monitor base')
     causes = state.get("unresolved_causes") or {}
     # Plik zmieniany w trakcie analizy wraca do kolejki przy kolejnym zapisie: opóźnienie, nie luka.
     changing = state.get("unresolved_scans") and set(causes) == {"changed"} and not state.get("limits_exceeded")
     if not changing and (state.get("unresolved_scans") or state.get("limits_exceeded")):
-        problems.append("Skany bez werdyktu")
+        problems.append('No verdict scans')
     registering = state["coverage"] == "registering"
     if problems:
-        return " • ".join(problems + ["Rejestracja katalogów"] * registering), Level.ERROR
+        return " • ".join(problems + ['Recording of catalogues'] * registering), Level.ERROR
     if registering:
-        return "Rejestracja katalogów", Level.PENDING
+        return 'Recording of catalogues', Level.PENDING
     if changing:
-        return "Monitor działa • pliki w trakcie zmian", Level.OK
-    return "Monitor działa", Level.OK
+        return 'Monitor works • files during changes', Level.OK
+    return 'Monitor works', Level.OK
 
 
 def service_label(active):
-    return "brak danych" if active is None else "działa" if active else "wyłączona"
+    return 'no data available' if active is None else 'works' if active else 'disabled'
 
 
 class Checks(QObject):
@@ -357,9 +355,9 @@ def ssh_row(line):
     pam = re.fullmatch(r"pam_\w+\(sshd:auth\): authentication failure;(?: \w+=\S*)*? rhost=(\S*)(?: +user=(.*))?\s*", msg)
     if sshd and valid_ip(sshd[3]):
         kind, user, addr = sshd.groups()
-        event = "Błędne hasło" if kind.startswith("Failed") else "Nieznany użytkownik"
+        event = 'Invalid password' if kind.startswith("Failed") else 'Unknown user'
     elif pam and valid_ip(pam[1]):
-        user, addr, event = pam[2] or "", pam[1], "Błąd uwierzytelniania"
+        user, addr, event = pam[2] or "", pam[1], 'Authentication Error'
     else:
         user, addr, event = "", "", msg
     return [when, user, addr, event]

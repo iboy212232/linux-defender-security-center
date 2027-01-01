@@ -84,8 +84,8 @@ def security_mode(run):
         try:
             value = SELINUX.read_text().strip()
         except OSError:
-            return run("getenforce") or "brak"
-        return {"1": "Enforcing", "0": "Permissive"}.get(value, "brak")
+            return run("getenforce") or "unknown"
+        return {"1": "Enforcing", "0": "Permissive"}.get(value, "unknown")
     try:
         state = APPARMOR.read_text().strip()
         if state == "N":
@@ -94,7 +94,7 @@ def security_mode(run):
             return "Enabled"
     except OSError:
         pass
-    return "brak"
+    return "unknown"
 
 
 def clamd_workdir(default):

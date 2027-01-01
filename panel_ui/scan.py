@@ -88,7 +88,7 @@ def digest_fd(fd, size, stop):
     offset = 0
     while offset < size:
         if stop.is_set():
-            raise InterruptedError("Anulowano")
+            raise InterruptedError("Cancelled")
         block = os.pread(fd, min(size - offset, 1024 * 1024), offset)
         if not block:
             return None
@@ -199,10 +199,10 @@ class Walker(QThread):
         if not stat.S_ISREG(st.st_mode) or not st.st_size:
             return
         if st.st_size > MAX_SIZE:
-            self.omissions.append(omission(path, f"Rozmiar {st.st_size} B przekracza limit {MAX_SIZE // 2**20} MiB"))
+            self.omissions.append(omission(path, f'Size {st.st_size} B exceeds the limit {MAX_SIZE // 2 ** 20} MiB'))
             return
         if "\n" in path or "\r" in path:
-            self.omissions.append(omission(path, "Ścieżka zawiera znak końca wiersza (CR lub LF)"))
+            self.omissions.append(omission(path, 'The path contains the end sign of the line (CR or LF)'))
             return
         if self.since and max(st.st_mtime, st.st_ctime) <= self.since:
             return
@@ -264,7 +264,7 @@ class Walker(QThread):
         try:
             self.walk()
         except Exception as exc:  # błąd listy to nieudany skan, nie zawieszone wyszukiwanie
-            self.failure = f"Nie udało się utworzyć listy plików: {exc}"
+            self.failure = f'Failed to create a list of files: {exc}'
         finally:
             if self.lookup:
                 self.lookup.close()
@@ -276,7 +276,7 @@ class Walker(QThread):
                 roots = set()
                 for path in self.roots:
                     if os.path.islink(path):
-                        self.omissions.append(omission(path, "Wybrana ścieżka jest dowiązaniem symbolicznym"))
+                        self.omissions.append(omission(path, 'The chosen path is a symbolic link'))
                         continue
                     roots.add(Path(os.path.realpath(path)))
                 for top in sorted(roots):
@@ -286,7 +286,7 @@ class Walker(QThread):
                     if any(top.is_relative_to(mount) for mount in self.usb):
                         blocked -= MEDIA_ROOTS - self.user_skip
                     if blocked:
-                        self.omissions.append(omission(top, "Wybrana ścieżka objęta wykluczeniem"))
+                        self.omissions.append(omission(top, 'Selected excluded path'))
                         continue
                     self.resume.wait()
                     if self.isInterruptionRequested():
@@ -318,7 +318,7 @@ class Walker(QThread):
                         self.enqueue(stream, path, ident, size)
                     self.deferred.clear()
         except OSError as exc:
-            self.failure = f"Nie udało się utworzyć listy plików: {exc}"
+            self.failure = f'Failed to create a list of files: {exc}'
 
 
 class FileChanged(ValueError):
@@ -356,9 +356,9 @@ def direct_scan(address, paths, stop, expected=None, verified=None, digests=None
             # PONG nie przedłuża limitu oczekiwania na werdykt.
             while answer is None or ping is not None:
                 if stop.is_set():
-                    raise InterruptedError("Anulowano")
+                    raise InterruptedError("Cancelled")
                 if time.monotonic() - start > deadline:
-                    raise TimeoutError("Brak odpowiedzi clamd")
+                    raise TimeoutError('No response Clamd')
                 try:
                     block = sock.recv(4096)
                 except TimeoutError:
@@ -369,10 +369,10 @@ def direct_scan(address, paths, stop, expected=None, verified=None, digests=None
                         next_ping = time.monotonic() + SESSION_PING
                     continue
                 if not block:
-                    raise OSError(f"Niepełna odpowiedź clamd po {time.monotonic() - start:.1f} s")
+                    raise OSError(f'Incomplete response clamd {time.monotonic() - start:.1f} s')
                 data.extend(block)
                 if len(data) > 65536:
-                    raise OSError("Zbyt długa odpowiedź clamd")
+                    raise OSError('Too long clamd response')
                 # Wynik i PONG mogą przyjść w dowolnej kolejności, także w jednym odczycie.
                 while b"\0" in data:
                     record, _, data = data.partition(b"\0")
@@ -381,20 +381,20 @@ def direct_scan(address, paths, stop, expected=None, verified=None, digests=None
                     elif answer is None and record.startswith(f"{expected}: ".encode()):
                         answer = bytes(record.partition(b": ")[2])
                     else:
-                        raise OSError("Błędny numer odpowiedzi clamd")
+                        raise OSError('Error Clamd Response Number')
                 # Ten błąd serwera zawsze kończy się LF, nawet w trybie z.
                 if data.startswith(b"COMMAND READ TIMED OUT\n"):
-                    raise TimeoutError("clamd zamknął sesję po przekroczeniu ReadTimeout")
+                    raise TimeoutError('Clamd closed session after crossing ReadTimeout')
             if data:
-                raise OSError("Nadmiarowe dane w odpowiedzi clamd")
+                raise OSError('Excessive data in clamd response')
             return answer
 
         sock.sendall(b"zIDSESSION\0zPING\0")
         if reply() != b"PONG":
-            raise OSError("Brak obsługi sesji clamd")
+            raise OSError('No Clamd Session Support')
         for index, path in enumerate(paths):
             if stop.is_set():
-                raise InterruptedError("Anulowano")
+                raise InterruptedError("Cancelled")
             try:
                 fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             except OSError as exc:
@@ -403,12 +403,12 @@ def direct_scan(address, paths, stop, expected=None, verified=None, digests=None
             try:
                 info = os.fstat(fd)
                 if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_SIZE:
-                    yield ValueError("Ścieżka nie wskazuje już zwykłego pliku w limicie rozmiaru")
+                    yield ValueError('The path no longer indicates the normal file in the size limit')
                     continue
                 want = expected[index] if expected else None
                 # Pusty plik może otrzymać OK tylko po przekazaniu stabilnej wersji do clamd.
                 if not info.st_size and not (retry_seconds and matches(info, want)):
-                    yield FileChanged("Plik opróżniono od rozpoczęcia skanu")
+                    yield FileChanged('File emptied since the start of the scan')
                     continue
                 digest = None
                 if (digests is not None and info.st_size >= 256 * 1024 and matches(info, want)
@@ -428,7 +428,7 @@ def direct_scan(address, paths, stop, expected=None, verified=None, digests=None
                 sent = time.monotonic()
                 sock.sendall(b"zFILDES\0")
                 if socket.send_fds(sock, [b"\0"], [fd]) != 1:
-                    raise OSError("Nie przekazano pliku do clamd")
+                    raise OSError('Not passed file to clamd')
                 number += 1
                 answer = reply(keep_alive=True)
                 slow = time.monotonic() - sent >= slow_ok
@@ -444,14 +444,14 @@ def direct_scan(address, paths, stop, expected=None, verified=None, digests=None
             if not match:
                 raise OSError(answer.decode(errors="replace")[:200])
             if match[1].startswith(b"Heuristics.Limits.Exceeded"):
-                yield LimitExceeded("Przekroczony limit analizy, brak werdyktu: " + match[1].decode(errors="replace").removesuffix(" FOUND"))
+                yield LimitExceeded('Over-the-counter analysis limit, no verdict: ' + match[1].decode(errors="replace").removesuffix(" FOUND"))
             elif retry_seconds and match[1].startswith(b"Heuristics.Encrypted"):
-                yield ValueError("Zaszyfrowana zawartość, brak werdyktu")
+                yield ValueError('Encrypted content, no verdict')
             elif match[1] == b"OK" and (scan_identity(info) != scan_identity(after)
                                         or (want is not None and not same)):
-                yield FileChanged("Plik zmienił się od rozpoczęcia skanu")
+                yield FileChanged('File has changed since the start of the scan')
             elif retry_seconds and match[1] == b"OK" and slow:
-                yield LimitExceeded("Odpowiedź przy granicy czasu analizy")
+                yield LimitExceeded('Response at the time limit of analysis')
             else:
                 if match[1] == b"OK" and same and not slow and verified is not None:
                     verified.append(index)

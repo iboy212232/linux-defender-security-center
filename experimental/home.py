@@ -42,9 +42,9 @@ def prepare(sessions, report, *, eco=False):
     """Przygotuj bez zakładania obserwacji. Brak wywołania przez GUI, CLI i usługi."""
     config = plan()
     if not config["mounted"] or not config["budget"]:
-        raise RuntimeError("Brak osobnego montowania /home lub zapasu obserwacji")
+        raise RuntimeError('No separate mount /home or a stock of observation')
     if not sessions:
-        raise ValueError("Brak sesji")
+        raise ValueError('No session')
     return Monitor("/home", sessions[0], report, extra_sessions=sessions[1:],
                    max_dirs=config["budget"], incremental=True, automatic_rescan=False, eco=eco)
 

@@ -51,20 +51,20 @@ class QuarantinePage(QWidget):
         l = QVBoxLayout(self)
         l.setContentsMargins(20, 20, 20, 20)
         l.setSpacing(12)
-        system = QLabel("Kwarantanna systemowa ClamAV")
+        system = QLabel('System Quarantine ClamAV')
         system.setObjectName("section")
         heading = QHBoxLayout()
         heading.addWidget(system, 1)
-        load = QPushButton("Wczytaj z uprawnieniami administratora")
-        load.setToolTip("Odczytaj nazwy plików z /var/quarantine i /root/quarantine przez pkexec.")
+        load = QPushButton('Load with admin privileges')
+        load.setToolTip('Read File Names From /var/quarantine i /root/quarantine by pkexec.')
         load.clicked.connect(self.load_system)
         heading.addWidget(load)
         l.addLayout(heading)
         self.qlist = QListWidget()
         l.addWidget(self.qlist)
         row = QHBoxLayout()
-        for text, fn in (("Odśwież", self.refresh_quarantine), ("Przywróć zaznaczony", self.restore),
-                         ("Usuń na stałe", self.delete)):
+        for text, fn in (('Refresh', self.refresh_quarantine), ('Restore Selected', self.restore),
+                         ('Remove Permanently', self.delete)):
             b = QPushButton(text)
             b.clicked.connect(fn)
             if fn == self.delete:
@@ -75,13 +75,13 @@ class QuarantinePage(QWidget):
                 b.setObjectName("primary")
             row.addWidget(b)
         l.addLayout(row)
-        local = QLabel("Kwarantanna monitora użytkownika (bez hasła)")
+        local = QLabel('User monitor quarantine (without password)')
         local.setObjectName("section")
         l.addWidget(local)
         self.ulist = QListWidget()
         l.addWidget(self.ulist)
         row = QHBoxLayout()
-        for text, fn in (("Przywróć zaznaczony", self.user_restore), ("Usuń na stałe", self.user_delete)):
+        for text, fn in (('Restore Selected', self.user_restore), ('Remove Permanently', self.user_delete)):
             b = QPushButton(text)
             b.clicked.connect(fn)
             if fn == self.user_delete:
@@ -93,7 +93,7 @@ class QuarantinePage(QWidget):
         quarantine = self.backend()
         self.ulist.clear()
         if quarantine is None:
-            self.ulist.addItem("Nowy monitor nie jest dostępny w tej instalacji panelu.")
+            self.ulist.addItem('The new monitor is not available in this panel installation.')
             return
         for row in quarantine.entries(self.user_store):
             # Nazwa pochodzi od autora pliku: bez znaków sterujących, które udawałyby kolejne wiersze.
@@ -102,7 +102,7 @@ class QuarantinePage(QWidget):
             item.setData(Qt.ItemDataRole.UserRole, row["id"])
             self.ulist.addItem(item)
         if not self.ulist.count():
-            self.ulist.addItem("(kwarantanna nowego monitora jest pusta)")
+            self.ulist.addItem('(the quarrant of the new monitor is empty)')
 
     def user_selected(self):
         item = self.ulist.currentItem()
@@ -112,26 +112,24 @@ class QuarantinePage(QWidget):
         quarantine = self.backend()
         entry, label = self.user_selected()
         if not entry or not quarantine or not self.panel.ask_plain(
-                "Przywrócić?", f"{label}\n\nTo plik uznany za zagrożenie. Wróci na dawne miejsce "
-                "z poprzednimi uprawnieniami. Istniejący plik nie zostanie nadpisany. Przywracaj tylko "
-                "przy pewności, że to fałszywy alarm."):
+                'Bring it back?', f'{label}\n\nThis file is considered a threat. It will return to its former place with previous permissions. The existing file will not be overwritten. Reset only if it is a false alarm.'):
             return
         try:
             quarantine.restore(entry, self.user_store)
         except (OSError, ValueError) as exc:
-            QMessageBox.warning(self, "Błąd przywracania", str(exc))
+            QMessageBox.warning(self, 'Restore Error', str(exc))
         self.refresh_user_quarantine()
 
     def user_delete(self):
         quarantine = self.backend()
         entry, label = self.user_selected()
         if not entry or not quarantine or not self.panel.ask_plain(
-                "Usunąć?", f"Usunąć na stałe, bez możliwości odzyskania:\n{label}"):
+                'Delete?', f'Remove permanently, without recovery:\n{label}'):
             return
         try:
             quarantine.delete(entry, self.user_store)
         except (OSError, ValueError) as exc:
-            QMessageBox.warning(self, "Błąd", str(exc))
+            QMessageBox.warning(self, 'Error', str(exc))
         self.refresh_user_quarantine()
 
     def load_system(self):
@@ -145,10 +143,10 @@ class QuarantinePage(QWidget):
             try:
                 if code:
                     raise ValueError(admin_error(code, bytes(proc.readAllStandardError()).decode(errors="replace"))
-                                     or "Nie można odczytać kwarantanny systemowej.")
+                                     or 'System quarantine cannot be read.')
                 self.show_system(json.loads(bytes(proc.readAllStandardOutput())))
             except (ValueError, TypeError) as error:
-                QMessageBox.warning(self, "Kwarantanna", str(error))
+                QMessageBox.warning(self, 'Quarantine', str(error))
 
         proc.finished.connect(finished)
         proc.start("pkexec", ["--disable-internal-agent", "/usr/bin/python3", "-I", "-c", LIST_SYSTEM])
@@ -165,7 +163,7 @@ class QuarantinePage(QWidget):
             item.setData(Qt.ItemDataRole.UserRole, path)
             self.qlist.addItem(item)
         if not self.qlist.count():
-            self.qlist.addItem("(brak plików w odczytanych katalogach)")
+            self.qlist.addItem('(no files in read folders)')
 
     def refresh_quarantine(self):
         self.refresh_user_quarantine()
@@ -174,7 +172,7 @@ class QuarantinePage(QWidget):
             with os.scandir(self.system_store) as entries:
                 self.show_system(sorted((self.system_store, e.name) for e in entries if e.is_file(follow_symlinks=False)))
         except OSError:
-            self.qlist.addItem("Brak dostępu do /var/quarantine lub brak katalogu. Użyj odczytu administratora.")
+            self.qlist.addItem('No access to /var/quarantine or no directory. Use admin reading.')
 
     def selected(self):
         it = self.qlist.currentItem()
@@ -188,12 +186,10 @@ class QuarantinePage(QWidget):
         origins = self.panel.root_origin if directory == ROOT_STORE else self.panel.origin
         dst = origins.get(name)
         back = bool(dst and os.path.isdir(os.path.dirname(dst)) and not os.path.lexists(dst))
-        where = (f"na dawne miejsce\n{dst}\ni dopisany do listy dozwolonych (wszystkie identyczne kopie w systemie), "
-                 "żeby nie trafił znowu do kwarantanny (do ~1 min, bez restartu usług)") if back else f"do\n{RESTORE_DIR}"
+        where = (f'to the old place\n{dst}\nand added to the list of permitted (all identical copies in the system) so that it does not go back to quarantine (up to ~1 min, without restarting services)') if back else f"do\n{RESTORE_DIR}"
         if not self.panel.ask_plain(
-            "Przywrócić?",
-            f"{src}\n\nTo plik uznany za wirusa. Zostanie odłożony {where}.\n"
-            "Przywracaj tylko, jeśli jesteś pewien, że to fałszywy alarm.",
+            'Bring it back?',
+            f"{src}\n\nIt's a file that's considered a virus. {where}.\nOnly bring it back if you're sure it's a false alarm.",
         ):
             return
         if back:
@@ -206,7 +202,7 @@ class QuarantinePage(QWidget):
         try:
             os.makedirs(RESTORE_DIR, mode=0o700, exist_ok=True)
         except OSError as exc:
-            QMessageBox.warning(self, "Błąd przywracania", str(exc))
+            QMessageBox.warning(self, 'Restore Error', str(exc))
             return
 
         def done(ok, err):
@@ -214,9 +210,9 @@ class QuarantinePage(QWidget):
                 try:
                     subprocess.Popen(["xdg-open", RESTORE_DIR])
                 except OSError:
-                    QMessageBox.information(self, "Przywrócono", f"Plik zapisano w {RESTORE_DIR}")
+                    QMessageBox.information(self, 'Restored', f'File saved in {RESTORE_DIR}')
             else:
-                QMessageBox.warning(self, "Błąd", err)
+                QMessageBox.warning(self, 'Error', err)
             self.refresh_quarantine()
         # Plik docelowy tworzy użytkownik, bez nadpisywania istniejących danych.
         copy = """set -e
@@ -229,20 +225,20 @@ rm -- "$1" """
     def restore_done(self, code, err):
         self.panel.excl_tab.setEnabled(True)
         if code == 0:
-            QMessageBox.information(self, "Przywrócono", "Plik wrócił na dawne miejsce i nie będzie już wykrywany.")
+            QMessageBox.information(self, 'Restored', 'The file has returned to its original location and will no longer be detected.')
         elif code != 126:
-            QMessageBox.warning(self, "Błąd", err.strip() or f"kod {code}")
+            QMessageBox.warning(self, 'Error', err.strip() or f'code {code}')
         self.refresh_quarantine()
 
     def delete(self):
         src = self.selected()
         if not src:
             return
-        if not self.panel.ask_plain("Usunąć?", f"Usunąć na stałe:\n{src}"):
+        if not self.panel.ask_plain('Delete?', f'Remove permanently:\n{src}'):
             return
 
         def done(ok, err):
             if not ok:
-                QMessageBox.warning(self, "Błąd", err)
+                QMessageBox.warning(self, 'Error', err)
             self.refresh_quarantine()
         self.panel.root(["rm", "--", src], done)

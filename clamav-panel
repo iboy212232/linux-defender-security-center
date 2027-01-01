@@ -44,6 +44,7 @@ from panel_ui.admin import APPLY, ONACC_START, RULES, admin_error, socket_script
 from panel_ui.diagnostics import (Checks, Level, check_level, monitor_details, monitor_summary, monitor_text, scope_text,
                                   service_label, services_level, ssh_row, summary)
 from panel_ui.icons import icon
+from panel_ui.legacy import legacy_text
 from panel_ui.history import HistoryPage, files_gone, find_moved, identity, retry_summary
 from panel_ui.quarantine import QuarantinePage
 from panel_ui.retry import ROUNDS as RETRY_ROUNDS, ChangedWorker, RetryWorker, Target
@@ -71,7 +72,7 @@ BATCH = 200
 def benchmark_summary():
     path = STATE.parent / "benchmarks.sqlite3"
     if not path.is_file():
-        return "Brak pomiaru systemu."
+        return 'No system measurement.'
     try:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=.1)) as db:
             row = db.execute("SELECT recorded, result FROM measurements ORDER BY rowid DESC LIMIT 1").fetchone()
@@ -79,35 +80,31 @@ def benchmark_summary():
             when, raw = row
             data = json.loads(raw)
             active = [unit for unit in (ONACC, TRIAL, "fapolicyd") if data["services"][unit] == "active"]
-            mode = ", ".join(active) or "bez monitorów"
-            return (f"Ostatni pomiar • {when} • {mode} • {data['rounds']} rund\n"
-                    f"Kopiowanie {data['files']} plików • {data['copy_median_ms']/1000:.2f} s    "
-                    f"Git • {data['git_median_ms']:.1f} ms    Python • {data['python_median_ms']:.1f} ms\n"
-                    f"Odczyt pliku p95 • {data['open_p95_ms']:.3f} ms    "
-                    f"CPU całego systemu • {data['cpu_percent']:.1f}%")
+            mode = ", ".join(active) or 'without monitors'
+            return (f"Last measurement • {when} • {mode} • {data['rounds']} rounds\nCopying {data['files']} files • {data['copy_median_ms'] / 1000:.2f} s    Git • {data['git_median_ms']:.1f} ms    Python • {data['python_median_ms']:.1f} ms\nReading p95 file • {data['open_p95_ms']:.3f} ms CPU whole system • {data['cpu_percent']:.1f}%")
     except (sqlite3.Error, OSError, TypeError, KeyError, ValueError):
-        return "Nie można odczytać wyników pomiaru systemu."
-    return "Brak zakończonych pomiarów."
+        return 'The system measurement results cannot be read.'
+    return 'No completed measurements.'
 
 
 APP_TASKS = {
-    "Firefox": "Render strony lokalnej",
-    "Writer": "Tekst → PDF",
+    "Firefox": 'Render local site',
+    "Writer": 'Text → PDF',
     "Calc": "CSV → PDF",
-    "Kate": "Pierwszy odczyt pliku",
-    "Dolphin": "Pierwszy odczyt katalogu",
-    "ZIP": "Rozpakowanie 1000 plików",
-    "npm": "Instalacja lokalnej paczki",
-    "Docker": "Wersja serwera",
-    "Ollama": "Lista modeli",
-    "Codex CLI": "Wyświetlenie pomocy",
+    "Kate": 'First reading of file',
+    "Dolphin": 'First Folder Reading',
+    "ZIP": 'Unpacking 1000 files',
+    "npm": 'Installation of a local package',
+    "Docker": 'Server Version',
+    "Ollama": 'Model list',
+    "Codex CLI": 'Showing Help',
 }
 
 
 def application_results():
     path = STATE.parent / "benchmarks.sqlite3"
     if not path.is_file():
-        return [], ["Brak pomiarów aplikacji."]
+        return [], ['No application measurements.']
     rows, notes = [], []
     try:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=.1)) as db:
@@ -121,9 +118,9 @@ def application_results():
                 when, raw = record
                 data = json.loads(raw)
                 trial = data.get("services", {}).get(TRIAL) == "active"
-                mode = "próba 5 min" if trial else "bez monitorów"
+                mode = '5 min test' if trial else 'without monitors'
                 if table == "apps":
-                    notes.append(f"{when} • {mode} • {data['rounds']} rund. Mediana pomija pierwszą rundę.")
+                    notes.append(f"{when} • {mode} • {data['rounds']} rounds. Median skips the first round.")
                     baseline = {}
                     if trial:
                         expected = dict(data["services"], **{TRIAL: "inactive"})
@@ -131,7 +128,7 @@ def application_results():
                             previous = json.loads(raw)
                             if previous.get("services") == expected and previous["rounds"] == data["rounds"]:
                                 baseline = previous["results"]
-                                notes.append(f"Baza • {stamp} bez monitorów. Dodatnia zmiana oznacza dłuższy czas.")
+                                notes.append(f'Base • {stamp} A positive change means a long time.')
                                 break
                     for name, result in data["results"].items():
                         row = [name, APP_TASKS.get(name, "—")]
@@ -142,17 +139,16 @@ def application_results():
                                        if old and old > 0 else ["—", "—"])
                         rows.append(row)
                     if data["errors"]:
-                        notes.append("Nieukończone próby • " + ", ".join(data["errors"]))
+                        notes.append('Unfinished tests • ' + ", ".join(data["errors"]))
                 else:
-                    notes.append(f"{when} • {mode} • Średnie CPU całego systemu {data['mean_cpu']:.1f}%. "
-                                 "Poniżej średnie CPU i największa próbka pamięci grupy procesów.")
+                    notes.append(f"{when} • {mode} • Average CPU of the whole system {data['mean_cpu']:.1f}%. Below the CPU average and the largest sample of memory group of processes.")
                     for name, values in data["results"].items():
                         notes.append(f"{name} • {values['cpu']:.2f}% CPU • {values['peak_mib']:.0f} MiB")
                     if data["desktop_ms"] is not None:
-                        notes.append(f"Od początku sesji do graphical-session.target • {data['desktop_ms']/1000:.2f} s")
+                        notes.append(f"From the beginning of the session to the graphical session.target • {data['desktop_ms'] / 1000:.2f} s")
     except (sqlite3.Error, OSError, TypeError, KeyError, ValueError, AttributeError):
-        return [], ["Nie można odczytać wyników aplikacji."]
-    return rows, notes or ["Brak pomiarów aplikacji."]
+        return [], ['Cannot read the results of the application.']
+    return rows, notes or ['No application measurements.']
 
 
 MONITOR_STATUS = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "clamav-panel/monitor.json"
@@ -182,8 +178,7 @@ def ai_log_note(line):
         from experimental import detections
         parts = tuple(os.fsencode(p) for p in Path(path).relative_to("/home").parts)
         if detections.session_file(parts, verdict, os.stat(path, follow_symlinks=False)):
-            return ("Dziennik rozmowy z AI. Ta sygnatura reaguje też na sam tekst z nazwami rozszerzeń plików, "
-                    "więc to najpewniej fałszywy alarm. Treści pliku nie sprawdzono.")
+            return ("This signature also responds to the text itself with file extensions, so it's probably a false alarm. The contents of the file have not been checked.")
     except (ImportError, OSError, ValueError):
         pass
     return ""
@@ -225,7 +220,7 @@ def parse_threads(data):
     return limit, max(0, live - idle)
 
 
-LOAD_MODES = ("Ręczny", "Adaptacyjny", "Tryb gry")
+LOAD_MODES = ('Manual', "Adaptive", 'Game mode')
 
 
 def sensor(path):
@@ -278,10 +273,10 @@ class LoadPolicy:
         self.hot = self.overloaded = self.io_busy = False
 
     def decide(self, mode, limit, data):
-        if mode == "Ręczny":
-            return limit, "ręcznie"
-        if mode == "Tryb gry":
-            return 1, "tryb gry"
+        if mode == 'Manual':
+            return limit, 'by hand'
+        if mode == 'Game mode':
+            return 1, 'game mode'
         temp = data.get("temperature")
         load = data.get("other_cpu")
         pressure = data.get("io_pressure")
@@ -289,22 +284,22 @@ class LoadPolicy:
         self.hot = temp is not None and temp >= (82 if self.hot else 90)
         self.overloaded = load is not None and load >= (65 if self.overloaded else 85)
         if self.hot:
-            return 0, "temperatura CPU"
+            return 0, 'CPU temperature'
         if data.get("game"):
             return 0, "GameMode"
         if self.overloaded:
-            return 0, "wysokie obciążenie CPU"
+            return 0, 'high load CPU'
         if temp is not None and temp >= 80:
-            return 1, "temperatura CPU"
+            return 1, 'CPU temperature'
         if self.io_busy:
-            return 1, "oczekiwanie na dysk"
+            return 1, 'waiting for the disk'
         if data.get("battery"):
-            return min(limit, 2), "bateria"
+            return min(limit, 2), "battery"
         if load is not None and load >= 55:
-            return min(limit, 2), "obciążenie CPU"
+            return min(limit, 2), 'CPU load'
         if data.get("idle"):
-            return limit, "bezczynność"
-        return max(1, limit // 2), "praca przy komputerze" if data.get("idle") is False else "brak danych o sesji"
+            return limit, 'inaction'
+        return max(1, limit // 2), 'computer work' if data.get("idle") is False else 'no session data'
 
 
 def load_signals(resources, pid):
@@ -328,7 +323,7 @@ class Resources:
             self.previous = None
             return None, None
         try:
-            fields = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b") ", 1)[1].split()
+            fields = Path(f'/proc/{pid}/stat').read_bytes().rsplit(b") ", 1)[1].split()
             key = (pid, fields[19])
             ticks = int(fields[11]) + int(fields[12])
             rss = int(fields[21]) * os.sysconf("SC_PAGE_SIZE")
@@ -436,8 +431,8 @@ class Probe(QThread):
         self.result.emit(data)
 
 
-PROFILES = {"Oszczędny": 2, "Zrównoważony": 6, "Wydajny": 10, "Maksymalny": 14}
-AUTO = "Automatyczny"
+PROFILES = {'Power saving': 2, 'Balanced': 6, 'High performance': 10, 'Maximum': 14}
+AUTO = 'Automatic'
 LEVELS = (2, 4, 6, 8, 10, 14)
 SAMPLE_SIZE = 840
 ROUNDS = 3
@@ -464,14 +459,14 @@ def batch_size(total, workers):
     return min(BATCH, max(1, (total + workers - 1) // workers))
 
 
-METHODS = ("Automatyczny", "clamdscan", "Gniazdo Unix")
+METHODS = ('Automatic', "clamdscan", 'Unix socket')
 COMPARE_SIZE = 420
 
 
 def local_socket():
     address = linux.option("LocalSocket", None, CONF)
     if not address:
-        raise OSError("Brak LocalSocket w konfiguracji clamd.")
+        raise OSError('No LocalSocket in Clamd configuration.')
     return address
 
 
@@ -546,13 +541,13 @@ class Benchmark(QThread):
                         break
                     except subprocess.TimeoutExpired as exc:
                         if time.monotonic() > deadline:
-                            raise TimeoutError("Brak odpowiedzi clamd przez 60 s.") from exc
+                            raise TimeoutError('No response clamp for 60 s.') from exc
             finally:
                 if proc.poll() is None:
                     proc.kill()
         if proc.returncode or sum(line.endswith(b": OK") for line in output.splitlines()) != count:
             self.stop.set()
-            raise ValueError("Clamd nie potwierdził wszystkich plików. Wynik odrzucono.")
+            raise ValueError("Clamd hasn't confirmed all the files.")
 
     def measure(self, pool, root, workers, total):
         # Identyczny rozkład rozmiarów, unikalna treść. Generowanie poza pomiarem.
@@ -582,7 +577,7 @@ class Benchmark(QThread):
         try:
             with tempfile.TemporaryDirectory(prefix="clamav-benchmark-", dir="/tmp") as directory:
                 root = Path(directory)
-                self.progress.emit(0, "Rozgrzewanie silnika…")
+                self.progress.emit(0, 'Heating up the engine...')
                 with ThreadPoolExecutor(max_workers=2) as pool:
                     self.measure(pool, root, 2, 32)
                 samples = {n: [] for n in LEVELS}
@@ -591,7 +586,7 @@ class Benchmark(QThread):
                     order = LEVELS if r == 0 else LEVELS[::-1] if r == 1 else LEVELS[3:] + LEVELS[:3]
                     for n in order:
                         self.check()
-                        self.progress.emit(step, f"Runda {r + 1}/{ROUNDS}   •   równoległe zadania: {n}")
+                        self.progress.emit(step, f'Round {r + 1}/{ROUNDS}   • parallel tasks: {n}')
                         with ThreadPoolExecutor(max_workers=n) as pool:
                             rate = self.measure(pool, root, n, SAMPLE_SIZE)
                         samples[n].append(rate)
@@ -616,7 +611,7 @@ class Comparison(Benchmark):
         paths = path.read_bytes().splitlines()
         results = list(direct_scan(self.address, paths, self.stop))
         if len(results) != count or any(results):
-            raise ValueError("Nie udało się potwierdzić próbki testowej.")
+            raise ValueError('The test sample could not be confirmed.')
 
     def run(self):
         try:
@@ -631,7 +626,7 @@ class Comparison(Benchmark):
                 for step, method in enumerate((1, 2, 2, 1, 1, 2)):
                     self.check()
                     self.method = method
-                    self.progress.emit(step, f"{METHODS[method]} • próba {step // 2 + 1}/3 • limit {self.workers}")
+                    self.progress.emit(step, f'{METHODS[method]} • sample {step // 2 + 1}/3 • limit {self.workers}')
                     samples[method].append(self.measure(pool, root, self.workers, COMPARE_SIZE))
                 self.check()
                 self.scores = {k: median(v) for k, v in samples.items()}
@@ -680,8 +675,8 @@ def next_run(now, day, clock):
 class ScanPlan(TabPage):
     """Jeden harmonogram użytkownika i obsługa zamontowanych nośników."""
     summary_changed = pyqtSignal(str)
-    SCOPES = ["Katalog domowy", "Pełny skan systemu", "Skan zmian", "Wybrany folder"]
-    DAYS = ["Poniedziałek", "Wtorek", "Środa", "Czwartek", "Piątek", "Sobota", "Niedziela"]
+    SCOPES = ['Home directory', 'Full system scan', 'Changes scan', 'Selected folder']
+    DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 
     def __init__(self, panel):
         super().__init__()
@@ -706,14 +701,14 @@ class ScanPlan(TabPage):
                     raise ValueError
                 self.config = saved
             except (OSError, KeyError, TypeError, ValueError):
-                warning = "Nie odczytano ustawień. Sprawdź plan i zapisz ponownie."
+                warning = 'No settings read. Check the plan and rewrite.'
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(9)
-        self.enabled = QCheckBox("Włącz automatyczne skanowanie")
+        self.enabled = QCheckBox('Enable automatic scanning')
         self.enabled.setChecked(self.config["enabled"])
         self.frequency = QComboBox()
-        self.frequency.addItems(["Codziennie", "Co tydzień"])
+        self.frequency.addItems(['Daily', 'Weekly'])
         self.day = QComboBox()
         self.day.addItems(self.DAYS)
         self.frequency.setCurrentIndex(int(bool(self.config["day"])))
@@ -728,8 +723,8 @@ class ScanPlan(TabPage):
         fields = QGridLayout()
         fields.setVerticalSpacing(4)
         for col, (title, widget) in enumerate((
-                ("Częstotliwość", self.frequency), ("Dzień tygodnia", self.day),
-                ("Godzina", self.clock), ("Co skanować", self.scope))):
+                ('Frequency', self.frequency), ('Day of the week', self.day),
+                ('Time', self.clock), ('What to scan', self.scope))):
             label = QLabel(title)
             label.setObjectName("field")
             label.setBuddy(widget)
@@ -750,7 +745,7 @@ class ScanPlan(TabPage):
         self.enabled.toggled.connect(self.update_controls)
         self.scope.currentIndexChanged.connect(self.update_controls)
         self.update_controls()
-        hint = QLabel("Po otwarciu panelu jeden pominięty skan uruchomi się automatycznie.")
+        hint = QLabel('Once the panel is opened, one missed scan will start automatically.')
         hint.setWordWrap(True)
         hint.setObjectName("hint")
         layout.addWidget(hint)
@@ -763,34 +758,34 @@ class ScanPlan(TabPage):
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         line.addWidget(self.status, 1)
-        self.undo = QPushButton("Cofnij zmiany")
+        self.undo = QPushButton('Undo Changes')
         self.undo.clicked.connect(self.restore_plan)
         self.undo.hide()
         line.addWidget(self.undo)
-        save = QPushButton("Zapisz")
-        save.setToolTip("Zapisz harmonogram i ustawienia nośników USB")
+        save = QPushButton('Save')
+        save.setToolTip('Save USB schedule and settings')
         save.setObjectName("primary")
         save.clicked.connect(self.save)
         line.addWidget(save)
         layout.addLayout(line)
-        self.usb_fold, usb = disclosure(layout, "Nośniki USB")
+        self.usb_fold, usb = disclosure(layout, 'USB devices')
         line = QHBoxLayout()
         self.policy = QComboBox()
-        self.policy.setAccessibleName("Po podłączeniu nośnika USB")
-        self.policy.addItems(["Tylko ręcznie", "Pytaj po podłączeniu", "Skanuj automatycznie"])
+        self.policy.setAccessibleName('After connecting the USB device')
+        self.policy.addItems(['Only by hand', 'Ask after plugin', 'Scan Auto'])
         self.policy.setCurrentIndex(self.config["usb"])
         self.policy.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.devices = QComboBox()
-        self.devices.setAccessibleName("Nośnik USB")
-        self.devices.setPlaceholderText("Brak nośnika")
+        self.devices.setAccessibleName('USB device')
+        self.devices.setPlaceholderText('No medium')
         self.devices.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.scan_usb = QPushButton("Skanuj USB")
+        self.scan_usb = QPushButton('Scan USB')
         self.scan_usb.clicked.connect(self.manual_usb)
         line.addWidget(self.policy)
         line.addWidget(self.devices, 1)
         line.addWidget(self.scan_usb)
         usb.addLayout(line)
-        self.usb_hint = QLabel("Wykrywanie zamontowanych nośników…")
+        self.usb_hint = QLabel('Detection of mounted media...')
         self.usb_hint.setObjectName("hint")
         self.usb_hint.setWordWrap(True)
         usb.addWidget(self.usb_hint)
@@ -808,7 +803,7 @@ class ScanPlan(TabPage):
 
     def usb_title(self):
         arrow = "▾" if self.usb_fold.isChecked() else "▸"
-        self.usb_fold.setText(f"{arrow}   Nośniki USB  ·  {self.policy.currentText()}")
+        self.usb_fold.setText(f'{arrow}   USB devices ·  {self.policy.currentText()}')
 
     def restore_plan(self):
         self.enabled.setChecked(self.config["enabled"])
@@ -825,11 +820,11 @@ class ScanPlan(TabPage):
     def mark_dirty(self):
         self.undo.show()
         if not self.enabled.isChecked():
-            self.status.setText("Po zapisaniu harmonogram będzie wyłączony.")
+            self.status.setText('After writing the schedule will be disabled.')
             return
         day = self.day.currentIndex() + 1 if self.frequency.currentIndex() else 0
         due = next_run(datetime.now(), day, self.clock.time().toString("HH:mm"))
-        self.status.setText(f"Po zapisaniu kolejny skan • {due:%d.%m.%Y, %H:%M}")
+        self.status.setText(f'After writing another scan • {due:%d.%m.%Y, %H:%M}')
 
     def update_controls(self):
         weekly = self.frequency.currentIndex() == 1
@@ -839,11 +834,11 @@ class ScanPlan(TabPage):
             widget.setEnabled(self.enabled.isChecked())
         self.browse.setVisible(self.enabled.isChecked() and self.scope.currentIndex() == 3)
         path = self.browse.fontMetrics().elidedText(self.folder, Qt.TextElideMode.ElideMiddle, 300)
-        self.browse.setText("Wybierz folder… " + path.replace("&", "&&"))
+        self.browse.setText('Select Folder... ' + path.replace("&", "&&"))
         self.browse.setToolTip("<span>" + html.escape(self.folder) + "</span>")  # nazwa folderu jako tekst, nie HTML
 
     def choose_folder(self):
-        folder = QFileDialog.getExistingDirectory(self, "Folder do skanowania", self.folder or str(Path.home()))
+        folder = QFileDialog.getExistingDirectory(self, 'Scan Folder', self.folder or str(Path.home()))
         if folder:
             self.folder = folder
             self.update_controls()
@@ -851,10 +846,10 @@ class ScanPlan(TabPage):
 
     def describe(self):
         due = self.config["due"]
-        text = datetime.fromisoformat(due).strftime("Następny skan • %d.%m.%Y o %H:%M") if due else "Harmonogram wyłączony"
+        text = datetime.fromisoformat(due).strftime('Next scan • %d.%m.%Y o %H:%M') if due else 'Disabled schedule'
         if due:
             day = self.config["day"]
-            repeat = f'Co tydzień • {self.DAYS[day - 1]}' if day else "Codziennie"
+            repeat = f'Weekly • {self.DAYS[day - 1]}' if day else 'Daily'
             text = f"{repeat}  ·  {text}"
         if self.undo.isHidden():
             self.status.setText(text)
@@ -870,7 +865,7 @@ class ScanPlan(TabPage):
                 path.chmod(0o600)
                 path.replace(self.path)
         except OSError as exc:
-            self.status.setText(f"Nie zapisano planu. {exc}")
+            self.status.setText(f"There's no plan written down. {exc}")
             return False
         self.config = data
         self.describe()
@@ -880,10 +875,10 @@ class ScanPlan(TabPage):
         scope = self.scope.currentIndex()
         enabled = self.enabled.isChecked()
         if enabled and scope == 3 and not os.path.isdir(self.folder):
-            self.status.setText("Wybierz dostępny folder.")
+            self.status.setText('Select the available folder.')
             return
         if enabled and scope == 2 and self.panel.incremental_since() is None:
-            self.status.setText("Najpierw ukończ skan katalogu domowego lub całego systemu.")
+            self.status.setText('First complete the scan of the home directory or the whole system.')
             return
         day = self.day.currentIndex() + 1 if self.frequency.currentIndex() == 1 else 0
         clock = self.clock.time().toString("HH:mm")
@@ -893,7 +888,7 @@ class ScanPlan(TabPage):
         policy_changed = data["usb"] != self.config["usb"]
         if self.persist(data):
             self.undo.hide()
-            self.status.setText("Zapisano. " + self.summary.text())
+            self.status.setText("It's written down. " + self.summary.text())
             if policy_changed:
                 self.pending.clear()
 
@@ -904,7 +899,7 @@ class ScanPlan(TabPage):
             return False
         try:
             if json.loads(self.path.read_text()) != self.config:
-                self.status.setText("Plan zmieniony w innym oknie. Otwórz panel ponownie, aby go wczytać.")
+                self.status.setText('Plan changed in another window. Open the panel again to load it.')
                 self.summary.setText(self.status.text())
                 self.summary_changed.emit(self.status.text())
                 self.config["enabled"] = False
@@ -912,14 +907,14 @@ class ScanPlan(TabPage):
             due = next_run(now, self.config["day"], self.config["clock"])
             return self.persist(dict(self.config, due=due.isoformat()))
         except (OSError, ValueError) as exc:
-            self.status.setText(f"Nie odczytano planu. {exc}")
+            self.status.setText(f"The plan wasn't read. {exc}")
             return False
         finally:
             lock.unlock()
 
     def update_usb(self, mounts):
         if mounts is None:
-            self.usb_hint.setText("Nie można odczytać zamontowanych urządzeń.")
+            self.usb_hint.setText('Unable to read mounted devices.')
             self.scan_usb.setEnabled(False)
             return
         if self.mounts is not None:
@@ -940,9 +935,9 @@ class ScanPlan(TabPage):
         self.scan_usb.setEnabled(bool(mounts) and not self.panel.scanning())
         if self.pending and not self.usb_fold.isChecked():
             self.usb_fold.setChecked(True)
-        self.usb_hint.setText("Nośnik czeka na zakończenie bieżącej operacji." if self.pending and self.panel.scanning()
-                              else "Skan obejmuje wybrany zamontowany wolumin." if mounts else
-                              "Brak zamontowanych nośników USB. Otwórz pendrive w menedżerze plików.")
+        self.usb_hint.setText('The device is waiting for the current operation to be completed.' if self.pending and self.panel.scanning()
+                              else 'The scan includes selected volumes.' if mounts else
+                              'No USB media installed. Open the flash drive in the file manager.')
 
     def manual_usb(self):
         path = self.devices.currentText()
@@ -952,16 +947,16 @@ class ScanPlan(TabPage):
 
     def start_usb(self, path, ident):
         if (usb_mounts() or {}).get(path) != ident:
-            self.usb_hint.setText("Nośnik został odłączony lub ponownie zamontowany.")
+            self.usb_hint.setText('The device has been disconnected or reassembled.')
             return
         self.panel.open_scan()
-        self.panel.start_scan("skan USB", [path], usb={path: ident})
+        self.panel.start_scan('USB scan', [path], usb={path: ident})
 
     def tick(self, mounts, now):
         panel = self.panel
         self.update_usb(mounts)
         if panel.busy and panel.scan_mounts and mounts is not None and not panel.mounts_valid(mounts):
-            panel.fatal = "Skan niepełny. Odłączono nośnik USB."
+            panel.fatal = 'The scan is incomplete, the USB device is disconnected.'
             panel.cancel_scan()
             return
         if panel.scanning() or not panel.isEnabled() or QApplication.activeModalWidget():
@@ -976,10 +971,10 @@ class ScanPlan(TabPage):
             if scope == 2:
                 since = panel.incremental_since()
                 if since is None:
-                    self.status.setText("Najpierw ukończ skan katalogu domowego lub całego systemu.")
+                    self.status.setText('First complete the scan of the home directory or the whole system.')
                     return
             label = "Plan • " + self.SCOPES[scope]
-            panel.tray.showMessage("Zaplanowany skan", label)
+            panel.tray.showMessage('Scheduled scan', label)
             panel.start_scan(label, roots, since=since, full=scope in (1, 2))
         elif self.pending and mounts is not None:
             path = next(iter(self.pending))
@@ -987,9 +982,9 @@ class ScanPlan(TabPage):
             if plan["usb"] == 1:
                 panel.show_panel()
                 question = QMessageBox(panel)
-                question.setWindowTitle("Wykryto nośnik USB")
+                question.setWindowTitle('USB device detected')
                 question.setTextFormat(Qt.TextFormat.PlainText)
-                question.setText(f"Przeskanować nośnik USB?\n{path}")
+                question.setText(f'Scan the USB device?\n{path}')
                 question.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
                 question.setDefaultButton(QMessageBox.StandardButton.No)
                 answer = question.exec()
@@ -1015,18 +1010,17 @@ def panel_desktop_entry():
     if script.parent.resolve().parent == Path.home() / ".local/lib/clamav-panel":
         script = Path.home() / ".local/bin/clamav-panel"
     command = re.sub(r'(["`$\\])', r'\\\1', str(script)).replace("\\", "\\\\").replace("%", "%%")
-    return ("[Desktop Entry]\nType=Application\nName=Panel bezpieczeństwa\n"
-            f'Exec="{command}" --background\nIcon=security-high\n')
+    return (f'[Desktop Entry]\nType=Application\nName=Linux Defender Security Center\nExec="{command}" --background\nIcon=security-high\n')
 
 
 class Panel(QWidget):
     def __init__(self):
         super().__init__()
         version = Path(__file__).resolve().parent.name
-        self.setWindowTitle("Panel bezpieczeństwa")
+        self.setWindowTitle('Linux Defender Security Center')
         if re.fullmatch(r"\d{8}-\d{6}-[a-f0-9]{12}", version):
             built = datetime.strptime(version[:15], "%Y%m%d-%H%M%S")
-            self.setWindowTitle(f"Panel bezpieczeństwa  ·  {built:%d.%m.%Y %H:%M:%S}  ·  {version[16:23]}")
+            self.setWindowTitle(f'Linux Defender Security Center ·  {built:%d.%m.%Y %H:%M:%S}  ·  {version[16:23]}')
         self.resize(1080, 680)
         apply_theme(self)
         self.colors = {Level.OK: self.good, Level.PENDING: self.accent,
@@ -1048,8 +1042,9 @@ class Panel(QWidget):
         self.side = QVBoxLayout(side)
         self.side.setContentsMargins(14, 20, 14, 20)
         self.side.setSpacing(4)
-        self.brand = QLabel("Panel bezpieczeństwa")
+        self.brand = QLabel('Linux Defender Security Center')
         self.brand.setObjectName("brand")
+        self.brand.setWordWrap(True)
         self.side.addWidget(self.brand)
         self.nav, self.nav_for = QButtonGroup(self), {}
         self.stack = PageStack()
@@ -1084,7 +1079,7 @@ class Panel(QWidget):
             label.setTextFormat(Qt.TextFormat.PlainText)
             texts.addWidget(label)
         overview.addLayout(texts, 1)
-        self.quick = QPushButton("Skanuj katalog domowy")
+        self.quick = QPushButton('Scan home folder')
         self.quick.setObjectName("primary")
         self.quick.clicked.connect(self.open_quick_scan)
         overview.addWidget(self.quick)
@@ -1093,7 +1088,7 @@ class Panel(QWidget):
         self.rows = QVBoxLayout(box)
         self.rows.setContentsMargins(0, 0, 0, 6)
         self.rows.setSpacing(0)
-        caption = QLabel("STAN SYSTEMU")
+        caption = QLabel('SYSTEM STATE')
         caption.setObjectName("caption")
         self.rows.addWidget(caption)
         hl.addWidget(box)
@@ -1104,7 +1099,7 @@ class Panel(QWidget):
         last_row.addWidget(clock)
         last_text = QVBoxLayout()
         last_text.setSpacing(4)
-        self.recent_title = QLabel("Ostatni skan")
+        self.recent_title = QLabel('Last scan')
         self.recent_title.setObjectName("section")
         last_text.addWidget(self.recent_title)
         self.recent = QLabel()
@@ -1113,38 +1108,38 @@ class Panel(QWidget):
         self.recent.setObjectName("hint")
         last_text.addWidget(self.recent)
         last_row.addLayout(last_text, 1)
-        self.history_button = QPushButton("Historia skanów")
+        self.history_button = QPushButton('Scan History')
         self.history_button.clicked.connect(self.open_history)
         self.home_due = plain_label("", "hint")
         last_text.addWidget(self.home_due)
-        self.home_plan = QPushButton("Harmonogram")
+        self.home_plan = QPushButton('Schedule')
         self.home_plan.clicked.connect(self.open_plan)
         last_row.addWidget(self.home_plan)
         last_row.addWidget(self.history_button)
         hl.addStretch()
         self.stack.addWidget(home)
-        self.nav_home = self.nav_button("Przegląd", home, "overview")
-        self.nav_home.setAccessibleName("Przegląd")
+        self.nav_home = self.nav_button('Overview', home, "overview")
+        self.nav_home.setAccessibleName('Overview')
         self.stack.currentChanged.connect(self.page_changed)
-        self.av_page, av_layout = self.detail_page("Ochrona przed wirusami")
+        self.av_page, av_layout = self.detail_page('Virus protection')
         self.av_heading = av_layout.itemAt(0).widget()
-        self.tile_av = self.add_tile(self.av_page, "Ochrona przed wirusami", "shield")
+        self.tile_av = self.add_tile(self.av_page, 'Virus protection', "shield")
         self.net_page = self.build_network()
-        self.tile_net = self.add_tile(self.net_page, "Zapora i sieć", "network")
+        self.tile_net = self.add_tile(self.net_page, 'Firewall and network', "network")
         self.stack.currentChanged.connect(lambda _: self.stack.currentWidget() is self.net_page and self.refresh_network())
         self.next_unresolved_notice = 0.0
         self.tiles, self.updates, self.ssh_fail, self.alerted = {}, None, None, set()
         self.info_status, self.info_note = {}, {}
-        for key, title in (("upd", "Aktualizacje"), ("sel", linux.MAC), ("disk", "Dysk"), ("ssh", "Logowania SSH")):
+        for key, title in (("upd", 'Updates'), ("sel", linux.MAC), ("disk", 'Disk'), ("ssh", "SSH logins")):
             page, edit, lay = self.info_page(key, title)
             self.tiles[key] = (self.add_tile(page, title, key), edit)
             if key == "disk":
-                btn = QPushButton("Sprawdź stan dysków SMART (hasło)")
+                btn = QPushButton('Check SMART disk status (password)')
                 btn.clicked.connect(self.smart)
                 self.smart_out = QPlainTextEdit()
                 self.smart_out.setReadOnly(True)
                 btn.setObjectName("primary")
-                self.smart_out.setPlaceholderText("Tutaj pojawi się wynik kontroli SMART.")
+                self.smart_out.setPlaceholderText('Here will be the result of SMART control.')
                 lay.addWidget(btn, 0, Qt.AlignmentFlag.AlignLeft)
                 lay.addWidget(self.smart_out, 1)
         self.side.addStretch()
@@ -1159,10 +1154,10 @@ class Panel(QWidget):
 
         lay = self.card_row(av_layout)
         self.monitor_card = lay.parentWidget()
-        self.header = QLabel("Sprawdzam ochronę…")
+        self.header = QLabel("I'm checking security...")
         self.header.setWordWrap(True)
         lay.addWidget(self.header, 1)
-        self.monitor_files = QPushButton("Pokaż pliki")
+        self.monitor_files = QPushButton('Show Files')
         self.monitor_files.hide()
         self.monitor_files.clicked.connect(self.show_monitor_files)
         lay.addWidget(self.monitor_files)
@@ -1173,49 +1168,47 @@ class Panel(QWidget):
 
         self.tabs = tabs = PanelTabs()
         av_layout.addWidget(tabs, 1)
-        tabs.addTab(self.build_scan(), "Skan")
+        tabs.addTab(self.build_scan(), 'Scan')
         self.quarantine = QuarantinePage(self, quarantine_module, QUARANTINE, USER_QUARANTINE)
-        tabs.addTab(self.quarantine, "Kwarantanna")
+        tabs.addTab(self.quarantine, 'Quarantine')
         detections_page = self.build_detections()
-        tabs.addTab(detections_page, "Wykrycia")
+        tabs.addTab(detections_page, 'Detections')
         tabs.currentChanged.connect(lambda _: self.refresh_detections()
                                     if tabs.currentWidget() is detections_page else None)
         self.history_page = HistoryPage(STATE.parent / "history.sqlite3")
-        tabs.addTab(self.history_page, "Historia")
+        tabs.addTab(self.history_page, 'History')
         # rzadziej używane widoki zebrane pod jedną zakładką
         self.settings = PanelTabs()
         self.settings.setObjectName("inner")
-        tabs.addTab(self.settings, "Ustawienia")
+        tabs.addTab(self.settings, 'Settings')
         page, layout = self.tab_page()
         layout.setSpacing(8)
-        self.settings.addTab(page, "Ochrona")
+        self.settings.addTab(page, 'Protection')
         self.plan = ScanPlan(self)
-        self.settings.addTab(self.plan, "Harmonogram i USB")
+        self.settings.addTab(self.plan, 'Schedule and USB')
         self.plan_row.insertWidget(0, self.plan.summary, 1)
         for update in (self.home_plan.setToolTip, self.home_due.setText):
             update(self.plan.summary.text())
             self.plan.summary_changed.connect(update)
         self.excl_tab = self.build_exclusions()
-        self.settings.addTab(self.excl_tab, "Wykluczenia")
+        self.settings.addTab(self.excl_tab, 'Exclusions')
         self.performance = self.build_performance()
-        self.settings.addTab(self.performance, "Wydajność")
+        self.settings.addTab(self.performance, 'Performance')
         follow_current(self.settings)
         follow_current(tabs)
         tabs.currentChanged.connect(self.update_av_view)
         self.settings.currentChanged.connect(self.update_av_view)
         self.update_av_view()
-        self.panel_auto = QCheckBox("Uruchamiaj panel w tle po zalogowaniu")
+        self.panel_auto = QCheckBox('Start the panel in the background after logging in')
         self.panel_auto.setChecked(PANEL_AUTOSTART.is_file())
         self.panel_auto.clicked.connect(self.toggle_panel_autostart)
         layout.addWidget(self.panel_auto)
-        self.ai_logs = QCheckBox("Weryfikuj fałszywe alarmy w dziennikach AI (opcjonalnie)")
+        self.ai_logs = QCheckBox('Verify false alarms in AI logs (optional)')
         self.ai_logs.setChecked(ai_settings.enabled())
         self.ai_logs.clicked.connect(self.toggle_ai_logs)
         self.scan_buttons.append(self.ai_logs)
         layout.addWidget(self.ai_logs)
-        hint = plain_label("Po wykryciu znanej sygnatury panel i monitor mogą lokalnie czytać rozmowy "
-                           "Claude Code i Codex oraz wyciszać powtórne alarmy. "
-                           "ClamAV skanuje pliki także przy wyłączonej opcji.", "hint")
+        hint = plain_label('Once a well-known signature has been detected, the panel and monitor can locally read Claude Code and Codex calls and mute secondary alarms. ClamAV also scans files when the option is disabled.', "hint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
         self.protection_info = QLabel()
@@ -1231,14 +1224,14 @@ class Panel(QWidget):
         self.monitor_auto_button.clicked.connect(self.toggle_monitor_autostart)
         auto_row.addWidget(self.monitor_auto_button)
         layout.addLayout(auto_row)
-        note = QLabel("Autostart uruchamia monitor po zalogowaniu, bez kwarantanny. Zmiana nie przerywa bieżącej ochrony.")
+        note = QLabel('Autostart starts the monitor after logging in, without quarantine. The change does not interrupt current security.')
         note.setObjectName("hint")
         note.setWordWrap(True)
         layout.addWidget(note)
-        self.new_quarantine = QCheckBox("Kwarantanna przy następnym ręcznym uruchomieniu monitora")
+        self.new_quarantine = QCheckBox('Quarantine at the next manual start of the monitor')
         layout.addWidget(self.new_quarantine)
         self.refresh_monitor_autostart()
-        self.scope_fold = fold_widget(layout, "Zakres monitora i wykluczenia", self.monitor_scope)
+        self.scope_fold = fold_widget(layout, 'Scope of the monitor and exclusion', self.monitor_scope)
         self.legacy = QWidget()
         self.advanced = fold_widget(layout, "Monitor systemowy (clamonacc)", self.legacy)
         legacy_layout = QVBoxLayout(self.legacy)
@@ -1247,26 +1240,26 @@ class Panel(QWidget):
         self.legacy_info.setWordWrap(True)
         legacy_layout.addWidget(self.legacy_info)
         controls = QHBoxLayout()
-        self.legacy_toggle = QPushButton("Sprawdzam clamonacc…")
+        self.legacy_toggle = QPushButton('Checking Clamonacc...')
         self.legacy_toggle.setEnabled(False)
         self.legacy_toggle.clicked.connect(self.toggle_protection)
         controls.addWidget(self.legacy_toggle)
-        self.autostart = QPushButton("Sprawdzam autostart…")
+        self.autostart = QPushButton('Checking autostart...')
         self.autostart.setEnabled(False)
         self.autostart.clicked.connect(self.toggle_autostart)
         controls.addWidget(self.autostart)
         legacy_layout.addLayout(controls)
-        self.stop_trial = QPushButton("Zatrzymaj próbę bez zmiany ustawień systemowych")
+        self.stop_trial = QPushButton('Stop the test without changing the system settings')
         self.stop_trial.setEnabled(False)
         self.stop_trial.clicked.connect(lambda: self.monitor_action("stop", TRIAL))
-        self.measure_fold, measurements = disclosure(layout, "Próba czasowa i archiwum pomiarów")
+        self.measure_fold, measurements = disclosure(layout, 'Time test and measurement archive')
         layout.addWidget(self.stop_trial)
         self.stop_trial.hide()
         self.measurement = QLabel()
         self.measurement.setTextFormat(Qt.TextFormat.PlainText)
         self.measurement.setWordWrap(True)
         measurements.addWidget(self.measurement)
-        app_results = QPushButton("Pomiary aplikacji i sesji")
+        app_results = QPushButton('Application and session measurements')
         app_results.clicked.connect(self.show_app_results)
         measurements.addWidget(app_results)
         def show_measurement(_):
@@ -1274,8 +1267,7 @@ class Panel(QWidget):
                 self.measurement.setText(benchmark_summary())
         tabs.currentChanged.connect(show_measurement)
         self.settings.currentChanged.connect(show_measurement)
-        note = QLabel("Monitor sprawdza pliki po zapisie. Nie blokuje ich otwierania. "
-                      "Próba czasowa wygasa po 5 minutach.")
+        note = QLabel("The monitor checks the files after the record. It doesn't block the opening. The timer expires after 5 minutes.")
         note.setWordWrap(True)
         measurements.addWidget(note)
         layout.addStretch()
@@ -1288,22 +1280,22 @@ class Panel(QWidget):
         # Szukanie przeniesionych wykrytych plików: jeden wątek, wynik na raport (klucz: started).
         self.moved_search = ThreadPoolExecutor(max_workers=1)
         self.moved = {}
-        self.tray_status = "Panel bezpieczeństwa"
+        self.tray_status = 'Linux Defender Security Center'
         self.tray = QSystemTrayIcon(icon("shield", self.muted), self)
         menu = QMenu(self)
-        menu.addAction("Otwórz panel", self.show_panel)
-        self.plan_action = menu.addAction("Zmień harmonogram…", self.open_plan)
-        menu.addAction("Zatrzymaj nowy monitor", self.stop_new_monitor)
-        self.quit_action = menu.addAction("Zamknij całkiem", QApplication.quit)
+        menu.addAction('Open Linux Defender Security Center', self.show_panel)
+        self.plan_action = menu.addAction('Change the schedule...', self.open_plan)
+        menu.addAction('Stop New Monitor', self.stop_new_monitor)
+        self.quit_action = menu.addAction('Close It Completely', QApplication.quit)
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(lambda r: r == QSystemTrayIcon.ActivationReason.Trigger and self.show_panel())
         self.tray.messageClicked.connect(self.show_panel)
         self.tray.show()
 
         self.probe = Probe(self)
-        self.summary.setText("Sprawdzam stan zabezpieczeń…")
+        self.summary.setText("I'm checking security...")
         self.toggle.setEnabled(False)
-        self.toggle.setText("Sprawdzam ochronę…")
+        self.toggle.setText("I'm checking security...")
         self.probe.result.connect(self.show_status)
         self.refresh_all()
         t = QTimer(self)
@@ -1375,9 +1367,9 @@ class Panel(QWidget):
         bold = QFont(tile.heading.font())
         bold.setPixelSize(15)
         bold.setBold(True)
-        tile.heading.setFixedWidth(QFontMetrics(bold).horizontalAdvance("Ochrona przed wirusami") + 16)
+        tile.heading.setFixedWidth(QFontMetrics(bold).horizontalAdvance('Firewall and network') + 16)
         tile.heading.setStyleSheet("font-size: 15px; font-weight: bold")
-        tile.detail = QLabel("Sprawdzam…")
+        tile.detail = QLabel("I'm checking...")
         tile.detail.setWordWrap(True)
         arrow = QLabel("›")
         arrow.setStyleSheet(f"color: {self.muted}; font-size: 18px")
@@ -1394,7 +1386,7 @@ class Panel(QWidget):
     # ---------- pozostałe kafelki (tylko odczyt, bez roota) ----------
     def info_page(self, key, title):
         page, lay = self.detail_page(title)
-        status = QLabel("Sprawdzam…")
+        status = QLabel("I'm checking...")
         status.setWordWrap(True)
         row = self.card_row(lay)
         row.addWidget(status, 1)
@@ -1414,11 +1406,11 @@ class Panel(QWidget):
             lay.addWidget(note)
             lay.addStretch()
             return page, note, lay
-        heading = QLabel({"disk": "Wykorzystanie miejsca", "upd": f"Dostępne aktualizacje ({linux.MANAGER or 'brak menedżera'})", "ssh": "Nieudane logowania z ostatnich 7 dni"}[key])
+        heading = QLabel({"disk": 'Disk usage', "upd": f"Available updates ({linux.MANAGER or 'no package manager'})", "ssh": 'Failed login from the last 7 days'}[key])
         heading.setObjectName("section")
         lay.addWidget(heading)
-        columns = {"upd": ("Pakiet", "Wersja", "Repozytorium"), "disk": ("Punkt montowania", "Rozmiar", "Zajęte", "Użycie"),
-                   "ssh": ("Czas", "Użytkownik", "Adres", "Zdarzenie")}[key]
+        columns = {"upd": ('Package', 'Version', 'Repository'), "disk": ('Mount point', 'Size', 'Busy.', 'Use'),
+                   "ssh": ('Time', 'User', 'Address', 'Event')}[key]
         table = QTableWidget(0, len(columns))
         table.setHorizontalHeaderLabels(columns)
         table.verticalHeader().hide()
@@ -1486,7 +1478,7 @@ class Panel(QWidget):
         event.setDropAction(Qt.DropAction.CopyAction)
         event.accept()
         self.open_scan()
-        self.start_scan("przeciągnięte pliki i foldery", paths)
+        self.start_scan('uploaded files and folders', paths)
 
     def mounts_valid(self, mounts):
         return all(mounts.get(path) == key for path, key in self.scan_mounts.items())
@@ -1530,14 +1522,14 @@ class Panel(QWidget):
         """Zwraca stan i komunikat dla każdej kontroli dodatkowej."""
         mode = self.status["mode"]
         sel = {"Enforcing": Level.OK, "Disabled": Level.ERROR, "Permissive": Level.ERROR}.get(mode, Level.UNKNOWN)
-        sel_text = {"Enforcing": "Reguły aktywne (Enforcing)", "Permissive": "Tylko rejestracja (Permissive)",
-                    "Disabled": "Wyłączony (Disabled)"}.get(mode, "Brak danych")
+        sel_text = {"Enforcing": 'Active rules (Enforcing)', "Permissive": 'Registration only (Permissive)',
+                    "Disabled": 'Off (Disabled)'}.get(mode, 'Not available')
         if linux.USE_APPARMOR:
             sel = {"Enabled": Level.OK, "Disabled": Level.ERROR}.get(mode, Level.UNKNOWN)
-            sel_text = {"Enabled": "Moduł aktywny", "Disabled": "Moduł wyłączony"}.get(mode, "Brak danych")
-            note = "Stan modułu jądra nie potwierdza wymuszania profili. Sprawdź profile poleceniem sudo aa-status."
+            sel_text = {"Enabled": 'Active module', "Disabled": 'Module disabled'}.get(mode, 'Not available')
+            note = 'The status of the kernel module does not confirm the forcing of profiles. Check the profiles with the sudo aa-status command.'
         else:
-            note = "Administrator może sprawdzić ostatnie odmowy dostępu poleceniem sudo ausearch -m avc -ts recent."
+            note = 'The administrator can check the last refusal of access with sudo ausearch -m avc -ts recent.'
         self.set_tile("sel", linux.MAC, sel_text, note, sel)
         df = self.status["df"]
         disks = [m.groups() for m in re.finditer(r"^(\S.*?)\s+(\S+)\s+(\S+)\s+(\d+)%$", df, re.M)]
@@ -1547,37 +1539,37 @@ class Panel(QWidget):
         self.usage.setVisible(bool(disks))
         self.usage.setValue(min(worst, 100))
         self.usage.setStyleSheet("QProgressBar::chunk { background: " + (self.good if disk_ok else self.warn) + "; }")
-        self.set_tile("disk", "Dysk", f"Najbardziej zapełniony: {worst}%" if disks else "Brak danych",
-                      "" if disks else "Nie udało się odczytać zajętości dysku.",
+        self.set_tile("disk", 'Disk', f'The most full: {worst}%' if disks else 'Not available',
+                      "" if disks else "Couldn't read the disk occupation.",
                       disk, [[t, size, used, int(pct)] for t, size, used, pct in disks])
         u = self.updates
         if u is False:
-            update_note = "Nie udało się sprawdzić aktualizacji." if updates.COMMAND else "Nie rozpoznano menedżera pakietów."
+            update_note = "Couldn't check the update." if updates.COMMAND else 'The package manager has not been identified.'
         elif u is None:
-            update_note = "Sprawdzam…"
+            update_note = "I'm checking..."
         else:
-            update_note = ("Według lokalnego indeksu pakietów. " if updates.CACHED else "")
-            update_note += f"Aktualizacja: {updates.UPGRADE}" if u or updates.CACHED else "Brak aktualizacji."
-        self.set_tile("upd", "Aktualizacje",
-                      "Sprawdzam…" if u is None else "Nie udało się sprawdzić" if u is False
-                      else f"{len(u)} do zainstalowania" if u else "Brak w indeksie" if updates.CACHED else "System aktualny",
+            update_note = ('According to the local package index. ' if updates.CACHED else "")
+            update_note += f'Updated: {updates.UPGRADE}' if u or updates.CACHED else 'No update.'
+        self.set_tile("upd", 'Updates',
+                      "I'm checking..." if u is None else "It didn't work." if u is False
+                      else f'{len(u)} to install' if u else 'Not available in index' if updates.CACHED else 'Current system',
                       update_note, check_level(u), [line.split(maxsplit=2) for line in u or []])
         f = self.ssh_fail
         sshd = self.status[linux.SSH]
         ssh = max(check_level(f), Level.UNKNOWN if sshd is None else Level.OK)
-        self.set_tile("ssh", "Logowania SSH",
-                      "Sprawdzam…" if f is None else "Nie udało się odczytać dziennika" if f is False
-                      else (f"Nieudane próby (7 dni): {len(f)}" if f else "Brak nieudanych prób") + ("" if sshd else ", brak statusu SSH" if sshd is None else ", SSH wyłączony"),
-                      "Sprawdzam…" if f is None else "Brak dostępu do dziennika (grupa systemd-journal / wheel)." if f is False
-                      else f"{linux.SSH}: {service_label(sshd)}" + (" • pokazano ostatnie 50" if len(f) > 50 else ""),
+        self.set_tile("ssh", "SSH logins",
+                      "I'm checking..." if f is None else 'Failed to read the log' if f is False
+                      else (f'Failed logins (7 days): {len(f)}' if f else 'No failed attempts') + ("" if sshd else ', no SSH status' if sshd is None else ', SSH disabled'),
+                      "I'm checking..." if f is None else 'No access to the log (systemd-journal / wheel group).' if f is False
+                      else f"{linux.SSH}: {service_label(sshd)}" + (' • show the last 50' if len(f) > 50 else ""),
                       ssh, [ssh_row(line) for line in (f or [])[-50:][::-1]])
         return [
-            (sel, f"Brak danych o {linux.MAC}" if sel == Level.UNKNOWN else
-             "AppArmor wyłączony" if linux.USE_APPARMOR else "SELinux poza trybem Enforcing"),
-            (disk, "Brak danych o dysku" if not disks else "Mało miejsca na dysku"),
-            (check_level(u), "Sprawdzam aktualizacje" if u is None else "Brak danych o aktualizacjach"),
-            (ssh, "Brak statusu SSH" if sshd is None else
-             "Sprawdzam dziennik SSH" if f is None else "Brak danych z dziennika SSH"),
+            (sel, f'No data are available. {linux.MAC}' if sel == Level.UNKNOWN else
+             'AppArmor disabled' if linux.USE_APPARMOR else 'SELinux outside Enforcing mode'),
+            (disk, 'Disk data missing' if not disks else 'Low disk space'),
+            (check_level(u), 'Checking updates' if u is None else 'No update data available'),
+            (ssh, 'No SSH status' if sshd is None else
+             'Checking the SSH log' if f is None else 'No data from the SSH log'),
         ]
 
     def smart(self):
@@ -1589,13 +1581,13 @@ class Panel(QWidget):
         def fin(code, _s):
             self.setEnabled(True)
             self.smart_out.setPlainText(admin_error(code, "") if code in (126, 127)
-                                        else bytes(p.readAllStandardOutput()).decode(errors="replace") or "Brak danych SMART.")
+                                        else bytes(p.readAllStandardOutput()).decode(errors="replace") or 'No SMART data.')
         p.finished.connect(fin)
         p.start("pkexec", ["--disable-internal-agent", "sh", "-c", script])
 
     # ---------- zapora i sieć ----------
     def build_network(self):
-        page, lay = self.detail_page("Zapora i sieć")
+        page, lay = self.detail_page('Firewall and network')
         tabs = PanelTabs()
         lay.addWidget(tabs)
 
@@ -1608,10 +1600,10 @@ class Panel(QWidget):
         columns = self.fw_columns = QHBoxLayout()
         columns.setSpacing(16)
         il.addLayout(columns, 1)
-        for kind, title in (("service", "Usługi"), ("port", "Porty")):
+        for kind, title in (("service", 'Services'), ("port", 'Ports')):
             column = QVBoxLayout()
             columns.addLayout(column, 1)
-            heading = QLabel("Dozwolone usługi" if kind == "service" else "Otwarte porty")
+            heading = QLabel('Allowed services' if kind == "service" else 'Open ports')
             heading.setObjectName("section")
             column.addWidget(heading)
             lst = QListWidget()
@@ -1619,9 +1611,9 @@ class Panel(QWidget):
             self.fw[kind] = lst
             column.addWidget(lst)
             row = QHBoxLayout()
-            add, rm = QPushButton("Dodaj…"), QPushButton("Usuń")
-            add.setAccessibleName("Dodaj – " + title)
-            rm.setAccessibleName("Usuń – " + title)
+            add, rm = QPushButton('Add...'), QPushButton('Delete')
+            add.setAccessibleName('Add  ' + title)
+            rm.setAccessibleName('Remove  ' + title)
             add.setObjectName("primary")
             rm.setObjectName("danger")
             add.clicked.connect(lambda _, k=kind: self.fw_add(k))
@@ -1630,7 +1622,7 @@ class Panel(QWidget):
             row.addWidget(rm)
             row.addStretch()
             column.addLayout(row)
-        tabs.addTab(inc, "Przychodzące (firewalld)")
+        tabs.addTab(inc, 'Incoming (firewall)')
 
         # wychodzące: OpenSnitch
         out, ol = self.tab_page()
@@ -1638,36 +1630,36 @@ class Panel(QWidget):
         self.osn_head.setWordWrap(True)
         ol.addWidget(self.osn_head)
         self.osn_table = QTableWidget(0, 4)
-        self.osn_table.setHorizontalHeaderLabels(["Nazwa", "Akcja", "Cel", "Włączona"])
+        self.osn_table.setHorizontalHeaderLabels(['Name', 'Action', 'Purpose', 'Enabled'])
         fit_columns(self.osn_table, 2, Qt.TextElideMode.ElideMiddle)
         self.osn_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.osn_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         ol.addWidget(self.osn_table)
         self.osn_row, self.osn_buttons = QGridLayout(), []
-        for text, fn in (("Wczytaj reguły (hasło)", lambda: self.osn_run("list")),
-                         ("Włącz/wyłącz regułę", lambda: self.osn_act("toggle")),
-                         ("Usuń regułę", lambda: self.osn_act("delete")),
-                         ("Włącz/wyłącz OpenSnitch", self.osn_service)):
+        for text, fn in (('Load rules (password)', lambda: self.osn_run("list")),
+                         ('Enable/disable rule', lambda: self.osn_act("toggle")),
+                         ('Remove Rule', lambda: self.osn_act("delete")),
+                         ('Enable/disable OpenSnitch', self.osn_service)):
             b = QPushButton(text)
             if text.startswith("Wczytaj"):
                 b.setObjectName("primary")
-            elif text.startswith("Usuń"):
+            elif text.startswith('Delete'):
                 b.setObjectName("danger")
             b.clicked.connect(fn)
             self.osn_buttons.append(b)
             self.osn_row.addWidget(b, 0, len(self.osn_buttons) - 1)
         ol.addLayout(self.osn_row)
-        tabs.addTab(out, "Wychodzące (OpenSnitch)")
+        tabs.addTab(out, 'Outgoing (OpenSnitch)')
 
         # kto nasłuchuje
         lis, ll = self.tab_page()
-        ll.addWidget(QLabel("TCP, bez adresów lokalnych"))
+        ll.addWidget(QLabel('TCP, without local addresses'))
         self.listening = QTableWidget(0, 2)
-        self.listening.setHorizontalHeaderLabels(["Adres", "Program"])
+        self.listening.setHorizontalHeaderLabels(['Address', "Program"])
         fit_columns(self.listening, 1)
         self.listening.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         ll.addWidget(self.listening)
-        tabs.addTab(lis, "Nasłuchujące porty")
+        tabs.addTab(lis, 'Listening ports')
         follow_current(tabs)
         return page
 
@@ -1702,19 +1694,18 @@ class Panel(QWidget):
                 return  # spóźniona odpowiedź poprzedniego odświeżenia
             state, zone, lists, osn, listening = result
             up = state == "running"
-            label = {"running": "włączona", "not running": "wyłączona"}.get(state, "brak danych")
+            label = {"running": 'enabled', "not running": 'disabled'}.get(state, 'no data available')
             self.zone = zone or ""
-            self.net_head.setText(f"Zapora (firewalld): <b>{label}</b>"
-                                  + (f", strefa <b>{html.escape(self.zone)}</b>" if up and zone else "")
-                                  + (" — <b>nie udało się odczytać strefy</b>" if up and not zone else ""))
+            self.net_head.setText(f'Firewall: <b>{label}</b>'
+                                  + (f', zone <b>{html.escape(self.zone)}</b>' if up and zone else "")
+                                  + (' — <b>failed to read the zone</b>' if up and not zone else ""))
             osn = {"active": True, "inactive": False, "failed": False}.get(osn)
-            self.osn_head.setText("OpenSnitch: <b>" + service_label(osn) + "</b>"
-                                  " (reguły są tylko dla roota – wczytanie pyta o hasło)")
+            self.osn_head.setText("OpenSnitch: <b>" + service_label(osn) + '</b> (rules are only for root ')
             for kind, lst in self.fw.items():
                 lst.clear()
                 items = lists.get(kind)
                 if items is None and zone:
-                    lst.addItem("Nie udało się odczytać listy")
+                    lst.addItem('Failed to read the list')
                     lst.item(0).setFlags(Qt.ItemFlag.NoItemFlags)
                 elif items:
                     lst.addItems(items.split())
@@ -1727,7 +1718,7 @@ class Panel(QWidget):
                 m = re.search(r'\(\("([^"]+)"', line)
                 rows.append((addr, m[1] if m else "—"))
             if listening is None:
-                rows = [("Nie udało się odczytać portów", "")]
+                rows = [('Could not read the ports', "")]
             self.listening.setRowCount(len(rows))
             for i, r in enumerate(rows):
                 for j, v in enumerate(r):
@@ -1750,12 +1741,12 @@ class Panel(QWidget):
             def job(read):
                 def query(*extra):
                     answer = read("firewall-cmd", *extra, f"--zone={zone}", f"--query-{kind}={value}", ok=(0, 1))
-                    return {"yes": "otwarty", "no": "zamknięty"}.get(answer, "nie udało się odczytać")
-                return f"aktywna konfiguracja: {query()}\nkonfiguracja trwała: {query('--permanent')}"
+                    return {"yes": "open", "no": 'closed'}.get(answer, 'failed to read')
+                return f"active configuration: {query()}\nConfiguration lasted: {query('--permanent')}"
             # Pierwszy krok mógł zmienić aktywną konfigurację: pokaż faktyczny stan obu, niczego nie cofaj.
             self.background(job, lambda state: QMessageBox.warning(
-                self, "Zapora", (err or "Nie udało się (anulowano?).") +
-                f"\n\nStan {value} w strefie {zone} po operacji:\n{state}"))
+                self, 'Firewall', (err or 'Failed (annulled?).') +
+                f'\n\nStan {value} in the zone {zone} after the operation:\n{state}'))
         self.root(["sh", "-c", script, "_", zone, f"--{action}-{kind}={value}"], done)
 
     def fw_add(self, kind):
@@ -1767,19 +1758,18 @@ class Panel(QWidget):
 
             def choose(services):
                 if services is None:
-                    QMessageBox.warning(self, "Dodaj usługę", "Nie udało się odczytać listy usług zapory.")
+                    QMessageBox.warning(self, 'Add Service', 'The list of firewall services failed to be read.')
                     return
                 opts = [x for x in services.split() if x not in have]
-                value, ok = QInputDialog.getItem(self, "Dodaj usługę", "Usługa:", opts, 0, False)
+                value, ok = QInputDialog.getItem(self, 'Add Service', 'Service:', opts, 0, False)
                 if ok and value:
                     self.fw_change("add", kind, value.strip(), zone)
             self.background(lambda read: read("firewall-cmd", "--get-services"), choose)
             return
         else:
-            value, ok = QInputDialog.getText(self, "Dodaj port", "Port lub zakres z protokołem, np. 8080/tcp lub 5000-5010/udp:")
+            value, ok = QInputDialog.getText(self, 'Add Port', 'Port or range with protocol, e.g. 8080/tcp or 5000-5010/udp:')
             if ok and not port_spec(value.strip()):
-                QMessageBox.warning(self, "Dodaj port", "Zły format. Port 1–65535, zakres rosnąco, "
-                                    "protokół tcp lub udp. Przykład: 8080/tcp lub 5000-5010/udp")
+                QMessageBox.warning(self, 'Add Port', 'Wrong format. Port 1.65535, growing range, protocol tcp or udp. Example: 8080/tcp or 5000-5010/udp')
                 return
         if ok and value:
             self.fw_change("add", kind, value.strip(), zone)
@@ -1791,7 +1781,7 @@ class Panel(QWidget):
             return
         # Tekst przed oknem: odświeżenie w trakcie pytania usuwa element listy.
         value = it.text()
-        if QMessageBox.question(self, "Usunąć?", f"Zamknąć {value} w strefie {zone}?"
+        if QMessageBox.question(self, 'Delete?', f'Close {value} in the zone {zone}?'
                                 ) == QMessageBox.StandardButton.Yes:
             self.fw_change("remove", kind, value, zone)
 
@@ -1806,7 +1796,7 @@ class Panel(QWidget):
                 return
             try:
                 if code != 0:
-                    raise ValueError(admin_error(code, bytes(p.readAllStandardError()).decode(errors="replace")) or f"kod {code}")
+                    raise ValueError(admin_error(code, bytes(p.readAllStandardError()).decode(errors="replace")) or f'code {code}')
                 self.osn_fill(json.loads(bytes(p.readAllStandardOutput()).decode(errors="replace")))
             except ValueError as e:
                 QMessageBox.warning(self, "OpenSnitch", str(e))
@@ -1816,7 +1806,7 @@ class Panel(QWidget):
     def osn_fill(self, rows):
         self.osn_table.setRowCount(len(rows))
         for i, (fname, name, action, enabled, target) in enumerate(rows):
-            for j, v in enumerate((name or fname, action, target, "tak" if enabled else "nie")):
+            for j, v in enumerate((name or fname, action, target, "yes" if enabled else "no")):
                 it = QTableWidgetItem(v)
                 it.setData(256, fname)
                 self.osn_table.setItem(i, j, it)
@@ -1826,7 +1816,7 @@ class Panel(QWidget):
         if not it:
             return
         if mode == "delete" and QMessageBox.question(
-                self, "Usunąć?", f"Usunąć regułę „{self.osn_table.item(it.row(), 0).text()}”?"
+                self, 'Delete?', f'Delete rule {self.osn_table.item(it.row(), 0).text()}”?'
         ) != QMessageBox.StandardButton.Yes:
             return
         self.osn_run(mode, it.data(256))
@@ -1834,7 +1824,7 @@ class Panel(QWidget):
     def osn_service(self):
         def done(ok, err):
             if not ok:
-                QMessageBox.warning(self, "OpenSnitch", err or "Nie udało się (anulowano?).")
+                QMessageBox.warning(self, "OpenSnitch", err or 'Failed (annulled?).')
             self.refresh_network()
         self.change_service(OSN, done)
 
@@ -1846,13 +1836,13 @@ class Panel(QWidget):
 
     def show_monitor_files(self):
         lines = monitor_details(MONITOR_STATUS, self.status.get("invocation"))
-        dialog, body, footer = make_dialog(self, "Monitor • pliki bez werdyktu", 760)
-        body.addWidget(plain_label("Ochrona w tle działa niezależnie od skanów ręcznych.", "hint"))
+        dialog, body, footer = make_dialog(self, 'Monitor • files without a verdict', 760)
+        body.addWidget(plain_label('Background protection works independently of manual scans.', "hint"))
         text = QPlainTextEdit(readOnly=True)
-        text.setPlainText("\n".join(lines) or "Brak aktualnej listy. Sprawdź stan po odświeżeniu monitora.")
+        text.setPlainText("\n".join(lines) or 'No current list. Check the condition after the monitor is refreshed.')
         text.setMinimumHeight(240)
         body.addWidget(text)
-        close = QPushButton("Zamknij")
+        close = QPushButton('Close')
         close.clicked.connect(dialog.accept)
         footer.addStretch()
         footer.addWidget(close)
@@ -1875,19 +1865,18 @@ class Panel(QWidget):
         self.legacy_toggle.setEnabled(on is True or (on is False and trial is False))
         self.autostart.setEnabled(auto == "enabled" or
                                   (auto == "disabled" and on is True and trial is False))
-        self.autostart.setText({"enabled": "Wyłącz autostart", "disabled": "Włącz autostart"}.get(
-            auto, "Autostart niedostępny"))
+        self.autostart.setText({"enabled": 'Disable autostart', "disabled": 'Enable autostart'}.get(
+            auto, 'Autostart not available'))
         self.stop_trial.setVisible(trial is True)
         self.stop_trial.setEnabled(trial is True)
         running = data.get("new_monitor")
-        self.legacy_toggle.setText({True: "Zatrzymaj clamonacc", False: "Uruchom clamonacc"}.get(
-            on, "Brak statusu clamonacc"))
-        label = {"enabled": "włączony", "disabled": "wyłączony"}.get(auto, "brak danych")
-        self.legacy_info.setText(f"{ONACC} — {service_label(on)}    •    Autostart — {label}\n"
-                                 "Start i autostart są zablokowane przy AlertExceedsMax.")
+        self.legacy_toggle.setText({True: 'Stop Clamonacc', False: 'Run Clamonacc'}.get(
+            on, 'No Clamonacc status'))
+        label = {"enabled": 'enabled', "disabled": 'disabled'}.get(auto, 'no data available')
+        self.legacy_info.setText(f'{ONACC} — {service_label(on)}    •    Autostart — {label}\nStart and autostart are blocked at AlertExceedsMax.')
         self.toggle.setEnabled(running is not None and self.monitor_command is None)
-        self.toggle.setText({True: "Zatrzymaj monitor", False: "Uruchom monitor"}.get(
-            running, "Monitor niedostępny"))
+        self.toggle.setText({True: 'Stop monitor', False: 'Start Monitor'}.get(
+            running, 'Monitor not available'))
         self.refresh_monitor_autostart()
         state = {}
         report = monitor_text(MONITOR_STATUS, validated=state)
@@ -1897,50 +1886,48 @@ class Panel(QWidget):
             report = title
         elif running is not True and not state.get("aborted"):
             report = title
-        self.protection_info.setText(f"Monitor użytkownika (eksperymentalny) — {report}\n"
-                                     f"Próba czasowa — {service_label(trial)}")
+        self.protection_info.setText(f'User Monitor (Experimental) {report}\nTime sample  {service_label(trial)}')
         current = running is True and bool(invocation) and state.get("invocation") == invocation
         unresolved = state.get("unresolved_scans", 0) if current else 0
         self.monitor_files.setVisible(bool(unresolved))
         configured = monitor_exclusions(state.get("root") or "/home")
         self.monitor_scope.setText(scope_text(state, current, *(configured or (None, None))))
-        parts = {"Silnik systemowy": data[linux.DAEMON], "Aktualizacje": data[linux.FRESH]}
-        if unresolved and "Skany bez werdyktu" in title:
-            label = f"Monitor • Skany bez werdyktu: {unresolved}"
+        parts = {'System Engine': data[linux.DAEMON], 'Updates': data[linux.FRESH]}
+        if unresolved and 'No verdict scans' in title:
+            label = f'Monitor • No verdict scans: {unresolved}'
             timeouts = state.get("unresolved_causes", {}).get("timeout", 0)
             if timeouts:
-                label += f" (przekroczony czas: {timeouts})"
-            display_title = title.replace("Skany bez werdyktu", label)
+                label += f' (time exceeded: {timeouts})'
+            display_title = title.replace('No verdict scans', label)
         else:
             display_title = title
         self.av_level = max(monitor_level, services_level(*parts.values()))
         off = ", ".join(k for k, v in parts.items() if v is False)
         unknown = ", ".join(k for k, v in parts.items() if v is None)
-        detail = " • ".join(text for text in (display_title, f"Wyłączone: {off}" if off else "",
-                                               f"Brak danych: {unknown}" if unknown else "") if text)
+        detail = " • ".join(text for text in (display_title, f'Off: {off}' if off else "",
+                                               f'Not available: {unknown}' if unknown else "") if text)
         try:
             last = STATE.read_text().strip()
         except FileNotFoundError:
-            last = "jeszcze nie skanowano"
+            last = 'No scans yet.'
         except (OSError, UnicodeError):
-            last = "nie udało się odczytać wyniku"
+            last = 'failed to read the result'
         attempt, self.scan_issues = self.latest_scan()
-        self.last_summary = (attempt[0] + (f"\nOstatni ukończony: {last}" if attempt[1] else "")) if attempt else last
+        self.last_summary = (attempt[0] + (f'\nLast completed: {last}' if attempt[1] else "")) if attempt else last
         if not self.busy:
             self.recent.setText(self.last_summary)
         color = self.colors[self.av_level]
         self.header.setText(
-            f"<div style='font-size:20px;font-weight:bold;color:{color}'>{html.escape(detail)}</div>"
-            f"<div>{html.escape(data['version'] or 'Brak wersji ClamAV')}<br>Ostatni ukończony skan: {html.escape(last)}"
-            + (f"<br>Ostatnia próba: {html.escape(attempt[0])}" if attempt and attempt[1] else "") + "</div>")
-        self.describe(self.tile_av, "Ochrona przed wirusami", detail, self.av_level)
+            f"<div style='font-size:20px;font-weight:bold;color:{color}'>{html.escape(detail)}</div><div>{html.escape(data['version'] or 'ClamAV version unavailable')}<br>Last scan completed: {html.escape(last)}"
+            + (f'<br>Last attempt: {html.escape(attempt[0])}' if attempt and attempt[1] else "") + "</div>")
+        self.describe(self.tile_av, 'Virus protection', detail, self.av_level)
         self.av_problem = "" if self.av_level == Level.OK else detail
         # Rejestracja to stan przejściowy. Dymki dotyczą poszczególnych awarii, niezależnie od nagłówka.
         self.av_alerts = []
         if monitor_level == Level.ERROR:
-            self.av_alerts = title.removesuffix(" • Rejestracja katalogów").split(" • ")
+            self.av_alerts = title.removesuffix(' • Registration of directories').split(" • ")
         if off:
-            self.av_alerts.append(f"Wyłączone: {off}")
+            self.av_alerts.append(f'Off: {off}')
         self.refresh_summary()
         if "--selftest" not in sys.argv:
             self.plan.tick(data.get("usb"), datetime.now())
@@ -1955,26 +1942,24 @@ class Panel(QWidget):
         try:
             latest, newest, found = store.summary(self.detection_resolved)
         except (OSError, sqlite3.Error, ValueError, TypeError):
-            return None, [(Level.UNKNOWN, "Nie można odczytać historii skanów")]
+            return None, [(Level.UNKNOWN, 'Cannot read scan history')]
         if not latest:
             return None, []
 
         def when(report):
             return report.get("ended", report["started"])[:16].replace("T", " ")
-        text = (f"{when(latest)} • {latest['label']} • {latest['status']} • wykrycia: {latest['found']}"
-                f" • bez werdyktu: {latest.get('limited', 0)}")
-        complete = latest["status"] in ("Zakończono", "Wykrycia", "Bez werdyktu", "Brak plików")
+        text = (f"{when(latest)} • {latest['label']} • {latest['status']} • detection: {latest['found']} • without a verdict: {latest.get('limited', 0)}")
+        complete = latest["status"] in ('Completed', 'Detections', 'No verdict', 'No files')
         issues = []
         if found:
             path, searched = self.moved.get(found.get("_id"), (0, None, None))[2] or (None, True)
-            where = f"; plik przeniesiono: {path}" if path else "" if searched else \
-                "; nie udało się przeszukać całego zakresu skanu"
+            where = f'; file moved: {path}' if path else "" if searched else \
+                '; failed to search the entire scan range'
             previous = found["_id"] != latest["_id"]
-            source = "Wcześniejszy skan" if previous else "Ostatni skan"
-            issues.append((Level.ERROR, f"{source} z {when(found)} • niewyjaśnione wykrycia: {found['found']}"
-                                        f" (Historia → raport nr {found['_id']}{where})"))
-        if newest and newest["status"] in ("Błąd", "Niepełny", "Bez werdyktu"):
-            issues.append((Level.UNKNOWN, f"Ostatni skan ({when(newest)}): {newest['status'].lower()}"))
+            source = 'Previous scan' if previous else 'Last scan'
+            issues.append((Level.ERROR, f"{source} z {when(found)} • unexplained detection: {found['found']} (History → Report No. {found['_id']}{where})"))
+        if newest and newest["status"] in ('Error', 'Incomplete', 'No verdict'):
+            issues.append((Level.UNKNOWN, f"Last scan ({when(newest)}): {newest['status'].lower()}"))
         return (text, not complete), issues
 
     def detection_resolved(self, report):
@@ -2006,25 +1991,25 @@ class Panel(QWidget):
 
     def refresh_summary(self):
         fw, osn = self.status["firewalld"], self.status[OSN]
-        self.describe(self.tile_net, "Zapora i sieć",
-                      f"Zapora: {service_label(fw)} · OpenSnitch: {service_label(osn)}",
+        self.describe(self.tile_net, 'Firewall and network',
+                      f'Firewall: {service_label(fw)} · OpenSnitch: {service_label(osn)}',
                       services_level(fw, osn))
         issues = [(self.av_level, self.av_problem), *self.scan_issues,
-                  (services_level(fw), "Brak statusu zapory" if fw is None else "Zapora wyłączona"),
-                  (services_level(osn), "Brak statusu OpenSnitch" if osn is None else "OpenSnitch wyłączony")]
+                  (services_level(fw), 'No firewall status' if fw is None else 'Firewall off'),
+                  (services_level(osn), 'No OpenSnitch status' if osn is None else 'OpenSnitch disabled')]
         issues.extend(self.refresh_extra())
         level, title, detail = summary(issues)
         problems = self.av_alerts + [text for severity, text in issues[1:] if severity == Level.ERROR]
         new = [x for x in problems if x not in self.alerted]
-        if "Skany bez werdyktu" in new:
+        if 'No verdict scans' in new:
             now = time.monotonic()
             if now < self.next_unresolved_notice:
-                new.remove("Skany bez werdyktu")
+                new.remove('No verdict scans')
             else:
                 self.next_unresolved_notice = now + 30 * 60
         self.alerted = set(problems)  # rozwiązany problem, który wróci, zgłosi się ponownie
         if new:
-            self.tray.showMessage("Panel bezpieczeństwa", "Wymaga uwagi: " + ", ".join(new),
+            self.tray.showMessage('Linux Defender Security Center', 'Requires attention: ' + ", ".join(new),
                                   QSystemTrayIcon.MessageIcon.Warning, 10000)
         color = self.colors[level]
         self.tray.setIcon(icon("shield", color, color))
@@ -2041,9 +2026,9 @@ class Panel(QWidget):
         page = self.settings if settings else self.tabs
         title = page.tabText(page.currentIndex())
         if settings and page.currentWidget() is self.plan:
-            title = "Harmonogram skanów"
+            title = 'Scan schedule'
         elif not settings and page.currentIndex() == 0:
-            title = "Skanowanie"
+            title = 'Scanning'
         self.av_heading.setText(title)
         self.monitor_card.setVisible((settings and page.currentIndex() == 0)
                                      or (not settings and page.currentIndex() == 0))
@@ -2145,7 +2130,7 @@ class Panel(QWidget):
                 self.excl_tab.setEnabled(True)
                 self.enable_btn.setEnabled(True)
                 self.apply_status.clear()
-                QMessageBox.warning(self, "Brak dostępu", f"Nie można uruchomić pkexec: {process.errorString()}")
+                QMessageBox.warning(self, 'No access', f'Could not run pkexec: {process.errorString()}')
                 process.deleteLater()
 
         process.errorOccurred.connect(failed)
@@ -2167,7 +2152,7 @@ class Panel(QWidget):
         def apply(state):
             active = {"active": True, "inactive": False, "failed": False}.get(state)
             if active is None:
-                QMessageBox.warning(self, "Brak statusu", f"Nie można odczytać stanu usługi {unit}.")
+                QMessageBox.warning(self, 'No status', f'Unable to read service status {unit}.')
                 return
             self.root(["systemctl", "disable" if active else "enable", "--now", unit], done)
         self.background(lambda read: read("systemctl", "is-active", unit, ok=(0, 3)), apply)
@@ -2175,10 +2160,10 @@ class Panel(QWidget):
     def show_app_results(self):
         rows, notes = application_results()
         dialog = QDialog(self)
-        dialog.setWindowTitle("Pomiary aplikacji i sesji")
-        headers = ["Program", "Operacja", "Pierwsza [ms]", "Mediana [ms]", "Maks. [ms]"]
+        dialog.setWindowTitle('Application and session measurements')
+        headers = ["Program", 'Operation', 'First [ms]', 'Median [ms]', 'Max [ms]']
         if rows and len(rows[0]) == 7:
-            headers.extend(["Baza [ms]", "Zmiana"])
+            headers.extend(['Base [ms]', 'Amendment'])
         dialog.resize(950 if len(headers) == 7 else 780, 600)
         layout = QVBoxLayout(dialog)
         table = QTableWidget(len(rows), len(headers))
@@ -2198,7 +2183,7 @@ class Panel(QWidget):
         note.setWordWrap(True)
         note.setText("\n".join(notes))
         layout.addWidget(note)
-        close = QPushButton("Zamknij")
+        close = QPushButton('Close')
         close.clicked.connect(dialog.accept)
         layout.addWidget(close)
         dialog.exec()
@@ -2221,17 +2206,17 @@ class Panel(QWidget):
         enabled = monitor_autostart(MONITOR_UNIT_FILE)
         pending = autostart_pending(MONITOR_UNIT_FILE)
         self.monitor_auto_enabled = enabled
-        state = {True: "włączony", False: "wyłączony", None: "błąd konfiguracji",
-                 "broken": "uszkodzony wpis (brak pliku jednostki)"}[enabled]
+        state = {True: 'enabled', False: 'disabled', None: 'configuration error',
+                 "broken": 'damaged entry (no unit file)'}[enabled]
         if pending and enabled is not None:
-            state += " na dysku, systemd nie potwierdził zmiany"
-        self.monitor_auto_state.setText(f"Autostart monitora — {state}")
-        self.monitor_auto_button.setText("Ponów" if pending and enabled is not None else
-                                         {True: "Wyłącz autostart", False: "Włącz autostart",
-                                          "broken": "Napraw autostart", None: "Sprawdź konfigurację"}[enabled])
+            state += ' on disk, systemd did not confirm change'
+        self.monitor_auto_state.setText(f'Autostart monitor  {state}')
+        self.monitor_auto_button.setText('Again' if pending and enabled is not None else
+                                         {True: 'Disable autostart', False: 'Enable autostart',
+                                          "broken": 'Repair autostart', None: 'Check Configuration'}[enabled])
         idle = self.monitor_command is None
         self.monitor_auto_button.setEnabled(idle and enabled is not None and INSTALLER.is_file())
-        self.monitor_auto_button.setToolTip("Sprawdź wpis w default.target.wants." if enabled is None else "")
+        self.monitor_auto_button.setToolTip('Check the entry in default.target.wants.' if enabled is None else "")
         manual = self.status.get("new_monitor") is False and not MONITOR_UNIT_FILE.is_file()
         if not manual:
             self.new_quarantine.setChecked(False)
@@ -2242,7 +2227,7 @@ class Panel(QWidget):
             ai_settings.set_enabled(enabled)
         except OSError as error:
             self.ai_logs.setChecked(ai_settings.enabled())
-            QMessageBox.warning(self, "Dzienniki AI", f"Nie udało się zapisać ustawienia. {error}")
+            QMessageBox.warning(self, 'AI Logs', f'Failed to save the settings. {error}')
 
     def toggle_panel_autostart(self, enabled):
         try:
@@ -2254,7 +2239,7 @@ class Panel(QWidget):
                 PANEL_AUTOSTART.unlink(missing_ok=True)
         except OSError as error:
             self.panel_auto.setChecked(PANEL_AUTOSTART.is_file())
-            QMessageBox.warning(self, "Autostart panelu", f"Nie udało się zmienić autostartu.\n{error}")
+            QMessageBox.warning(self, 'Autostart Panel', f"We couldn't change the autostart.\n{error}")
 
     def toggle_monitor_autostart(self):
         enabled = monitor_autostart(MONITOR_UNIT_FILE)
@@ -2274,20 +2259,17 @@ class Panel(QWidget):
             return
         move = self.new_quarantine.isChecked()
         if QMessageBox.question(
-                self, "Nowy monitor",
-                "Uruchomić eksperymentalny monitor katalogu /home? Używa osobnego silnika ClamAV "
-                "(ok. 1 GB pamięci, do 75% jednego rdzenia) i działa do zatrzymania lub wylogowania. "
-                "Sprawdza pliki zapisane po uruchomieniu, nie skanuje całego /home. " +
-                ("Wykryte pliki zostaną przeniesione do kwarantanny użytkownika." if move else
-                 "Wykryte pliki pozostaną na miejscu, pojawi się powiadomienie."),
+                self, 'New Monitor',
+                'Run the experimental directory monitor /home? Uses a separate ClamAV engine (approx. 1 GB of memory, up to 75% jand works to stop or log out. Check files saved after startup, does not scan the whole /home. ' +
+                ("The files detected will be transferred to the user's quarantine." if move else
+                 'Detected files will remain in place, a notification will appear.'),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
         if MONITOR_UNIT_FILE.is_file():
             # Jednostka autostartu ma stałe argumenty: bez kwarantanny.
             if move:
-                QMessageBox.information(self, "Nowy monitor", "Monitor z autostartem działa bez kwarantanny. "
-                                        "Wykryte pliki pozostaną na miejscu, pojawi się powiadomienie.")
+                QMessageBox.information(self, 'New Monitor', 'The autostart monitor works without quarantine. The files detected will remain in place, there will be a notification.')
             if self.status.get("new_monitor") is False and self.monitor_command is None:
                 self.run_monitor_command(["systemctl", "--user", "start", MONITOR_UNIT])
             return
@@ -2318,17 +2300,17 @@ class Panel(QWidget):
             self.refresh_monitor_autostart()
             if not error and expected_auto is not None and (self.monitor_auto_enabled != expected_auto
                                                             or autostart_pending(MONITOR_UNIT_FILE)):
-                error = "Nie udało się potwierdzić zmiany autostartu."
+                error = 'The autostart has not been confirmed.'
             self.refresh_header()
             if error:
-                QMessageBox.warning(self, "Monitor użytkownika", error)
+                QMessageBox.warning(self, 'User Monitor', error)
 
         def completed(code, status):
             if not timer.isActive():
-                finish("Przekroczono czas oczekiwania na systemd. Sprawdź stan monitora.")
+                finish('The waiting time for systemd has been exceeded. Check the monitor status.')
             elif code or status != QProcess.ExitStatus.NormalExit:
                 finish(bytes(process.readAllStandardError()).decode(errors="replace").strip()
-                       or "Nie udało się zmienić stanu monitora.")
+                       or "The monitor's condition was not altered.")
             else:
                 finish()
 
@@ -2341,18 +2323,17 @@ class Panel(QWidget):
 
     def monitor_action(self, action, unit=ONACC):
         prompts = {
-            "start": "Uruchomić silnik clamd i systemowy monitor bez limitu czasu? Może spowolnić komputer lub przenieść "
-                     "pliki do kwarantanny. Autostart pozostanie bez zmian.",
-            "enable": "Uruchamiać monitor przy każdym starcie systemu? Włącz dopiero po testach wydajności.",
+            "start": 'Start the Clamd engine and the system monitor without time limit? It can slow down your computer or move the files to quarantine. Autostart will remain unchanged.',
+            "enable": 'Activate the monitor at every startup? Activate only after performance tests.',
         }
         if action in prompts and QMessageBox.question(
-                self, "Ochrona w tle", prompts[action], QMessageBox.StandardButton.Yes |
+                self, 'Background protection', prompts[action], QMessageBox.StandardButton.Yes |
                 QMessageBox.StandardButton.No, QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
 
         def done(ok, err):
             if not ok:
-                QMessageBox.warning(self, "Ochrona w tle", err or "Nie udało się (anulowano?).")
+                QMessageBox.warning(self, 'Background protection', err or 'Failed (annulled?).')
             self.refresh_header()
         if unit == ONACC and action in prompts:
             self.root(["bash", "-c", ONACC_START, "_", action], done)
@@ -2368,15 +2349,15 @@ class Panel(QWidget):
     # ---------- skan ----------
     def build_performance(self):
         page, layout = self.tab_page()
-        layout.addWidget(plain_label("Obciążenie procesora", "section"))
+        layout.addWidget(plain_label('CPU load', "section"))
         self.engine_row.addStretch()
         layout.addLayout(self.engine_row)
         layout.addWidget(self.thread_hint)
         layout.addWidget(self.full_speed)
         methods = QHBoxLayout()
-        methods.addWidget(QLabel("Metoda"))
+        methods.addWidget(QLabel('Method'))
         methods.addWidget(self.method)
-        self.compare = QPushButton("Porównaj metody")
+        self.compare = QPushButton('Compare methods')
         self.compare.clicked.connect(self.start_comparison)
         methods.addWidget(self.compare)
         self.comparison_label = QLabel(self.comparison_text())
@@ -2384,29 +2365,29 @@ class Panel(QWidget):
         self.comparison_label.setWordWrap(True)
         methods.addWidget(self.comparison_label, 1)
         load_row = QHBoxLayout()
-        load_row.addWidget(QLabel("Obciążenie"))
+        load_row.addWidget(QLabel('Load'))
         load_row.addWidget(self.load_mode)
-        help_label = QLabel("Adaptacyjny reaguje na obciążenie, temperaturę, baterię i GameMode. Tryb gry korzysta z 1 zadania.")
+        help_label = QLabel('Adapting responds to load, temperature, battery and Gamemode. The game mode uses 1 task.')
         help_label.setObjectName("hint")
         help_label.setWordWrap(True)
         load_row.addWidget(help_label, 1)
         layout.addLayout(load_row)
-        layout.addWidget(plain_label("Opcje skanowania", "section"))
+        layout.addWidget(plain_label('Scan options', "section"))
         layout.addWidget(self.skip_unchanged)
         layout.addWidget(self.skip_volatile)
         layout.addWidget(self.auto_retry)
         self.scan_buttons.extend([self.method, self.compare, self.skip_unchanged, self.skip_volatile, self.auto_retry])
-        self.bench_fold, advanced = disclosure(layout, "Metoda skanowania i testy wydajności")
+        self.bench_fold, advanced = disclosure(layout, 'Scan method and performance tests')
         advanced.addLayout(methods)
-        note = QLabel("Test porówna profile obciążenia i dobierze liczbę równoczesnych zadań.")
+        note = QLabel('The test will compare the load profiles and select the number of simultaneous tasks.')
         note.setWordWrap(True)
         note.setObjectName("hint")
         advanced.addWidget(note)
         row = QHBoxLayout()
-        self.bench_start = QPushButton("Uruchom test")
+        self.bench_start = QPushButton('Run Test')
         self.bench_start.setObjectName("primary")
         self.bench_start.clicked.connect(self.start_benchmark)
-        self.bench_stop = QPushButton("Anuluj")
+        self.bench_stop = QPushButton('Cancel')
         self.bench_stop.setEnabled(False)
         self.bench_stop.clicked.connect(self.cancel_benchmark)
         self.bench_bar = QProgressBar()
@@ -2435,10 +2416,10 @@ class Panel(QWidget):
 
     def display_scores(self, scores):
         for n, label in self.rates.items():
-            rate = f"{scores[n]:.0f} plików/s" if n in scores else "—"
+            rate = f'{scores[n]:.0f} files/s' if n in scores else "—"
             winner = bool(scores) and n == self.best
             label.setStyleSheet(f"border: 2px solid {self.good}; color: {self.good}; font-weight: bold" if winner else "")
-            label.setText(f"Zadania: {n}\n{rate}")
+            label.setText(f'Tasks: {n}\n{rate}')
 
     def setup_profiles(self):
         self.benchmark = None
@@ -2446,29 +2427,30 @@ class Panel(QWidget):
         self.comparisons = {}
         self.load_mode = QComboBox()
         self.load_mode.addItems(LOAD_MODES)
-        self.load_mode.setMinimumWidth(self.load_mode.fontMetrics().horizontalAdvance("Adaptacyjny") + 54)
-        self.load_mode.setAccessibleName("Regulacja obciążenia")
+        self.load_mode.setMinimumWidth(self.load_mode.fontMetrics().horizontalAdvance("Adaptive") + 54)
+        self.load_mode.setAccessibleName('Load adjustment')
         self.load_mode.activated.connect(self.change_load_mode)
         self.method = QComboBox()
         self.method.addItems(METHODS)
         self.method.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
-        self.method.setToolTip("Automatyczny uwzględnia pomiary i ograniczenia dostępu clamd do katalogów domowych w SELinux.")
+        self.method.setToolTip('Automatic takes into account measurements and limitations of Clamd access to home catalogues in SELinux.')
         self.method.activated.connect(lambda _: self.save_profile())
         self.settings_path = STATE.parent / "performance.json"
-        self.skip_unchanged = QCheckBox("Pomijaj pliki niezmienione od czystego skanu (najwyżej 14 dni)")
-        self.skip_unchanged.setToolTip("Plik o tym samym i-węźle, rozmiarze i czasach co przy czystym wyniku nie jest "
-                                       "skanowany ponownie. Wyniki wygasają po 10–14 dniach. Dla kopii wybranych plików panel porównuje SHA-256.")
+        self.skip_unchanged = QCheckBox('Skip files unchanged from clean scan (up to 14 days)')
+        self.skip_unchanged.setToolTip('The file with the same i-node, size and time as the clean result is not scanned again. The results expire after 10 and 14 days. For copies of selected files, the panel compares SHA-256.')
         self.skip_unchanged.setChecked(True)
-        self.auto_retry = QCheckBox("Ponawiaj analizę po przekroczeniu limitu (10 i 30 min na plik)")
+        self.auto_retry = QCheckBox('Repeat analysis after exceeding the limit (10 and 30 min per file)')
         self.auto_retry.setChecked(True)
-        self.auto_retry.setToolTip("Po skanie panel uruchomi tymczasowy clamd z wyższymi limitami. "
-                                   "Może to wydłużyć skan i zwiększyć zużycie RAM. "
-                                   "Do pamięci trafiają tylko potwierdzone wyniki OK.")
-        self.skip_volatile = QCheckBox("W skanie domowym pomijaj cache przeglądarek\ni bazy LevelDB Claude i Discorda")
-        self.skip_volatile.setToolTip("Wykluczone katalogi nie będą sprawdzane:\n" + "\n".join(volatile_dirs()))
+        self.auto_retry.setToolTip('After scanning, the panel will launch a temporary clamp with higher limits. This can extend the scan and increase RAM consumption. Only confirmed results of OK enter memory.')
+        self.skip_volatile = QCheckBox('Skip browser cache in your home scan\nand LevelDB Claude and Discorda bases')
+        self.skip_volatile.setToolTip('Excluded directories will not be checked:\n' + "\n".join(volatile_dirs()))
         selected = AUTO
         try:
             data = json.loads(self.settings_path.read_text())
+            if isinstance(data, dict):
+                for key in ("profile", "load_mode", "method"):
+                    if key in data:
+                        data[key] = legacy_text(data[key])
             if isinstance(data, dict):
                 if data.get("profile") in [AUTO, *PROFILES]:
                     selected = data["profile"]
@@ -2493,7 +2475,7 @@ class Panel(QWidget):
         except (OSError, ValueError):
             pass
         self.profile = QComboBox()
-        self.profile.setAccessibleName("Profil wydajności skanowania")
+        self.profile.setAccessibleName('Scan Performance Profile')
         self.profile.addItem(AUTO, AUTO)
         for name, n in PROFILES.items():
             self.profile.addItem(f"{name} • {n}", name)
@@ -2507,8 +2489,8 @@ class Panel(QWidget):
         self.update_auto()
 
     def update_auto(self):
-        self.best = max(self.scores, key=self.scores.get) if self.scores else PROFILES["Zrównoważony"]
-        self.profile.setItemText(0, f"{AUTO} • {self.best}" + ("" if self.scores else " (domyślnie)"))
+        self.best = max(self.scores, key=self.scores.get) if self.scores else PROFILES['Balanced']
+        self.profile.setItemText(0, f"{AUTO} • {self.best}" + ("" if self.scores else ' (default)'))
 
     def target_threads(self):
         return PROFILES.get(self.profile.currentData(), self.best)
@@ -2523,8 +2505,8 @@ class Panel(QWidget):
         self.changing_threads = True
         self.quit_action.setEnabled(False)
         self.setEnabled(False)
-        self.engine.setText(f"Ustawiam MaxThreads na {target}…")
-        self.bench_status.setText(f"Czekam na autoryzację zmiany MaxThreads na {target}…")
+        self.engine.setText(f'Setting MaxThreads to {target}…')
+        self.bench_status.setText(f'Waiting for MaxThreads to authorize the change {target}…')
         proc = QProcess(self)
 
         def finish(code, status):
@@ -2535,7 +2517,7 @@ class Panel(QWidget):
             proc.deleteLater()
             if code == 0 and status == QProcess.ExitStatus.NormalExit:
                 self.save_profile()
-                self.engine.setText("Sprawdzam limit silnika…")
+                self.engine.setText('Checking engine limit...')
             else:
                 if previous_scores is not None:
                     self.scores = previous_scores
@@ -2544,7 +2526,7 @@ class Panel(QWidget):
                 self.profile.setCurrentIndex(self.saved_index)
                 self.set_engine(self.multithread)
                 if code != 126:
-                    QMessageBox.warning(self, "Zmiana profilu", admin_error(code, error) or proc.errorString())
+                    QMessageBox.warning(self, 'Change profile', admin_error(code, error) or proc.errorString())
             self.show_recommendation()
             self.refresh_exclusions()
             self.refresh_header()
@@ -2567,13 +2549,13 @@ class Panel(QWidget):
                 path.write_text(json.dumps(data))
                 path.replace(self.settings_path)
         except OSError as exc:
-            QMessageBox.warning(self, "Profil", f"Nie udało się zapisać ustawień: {exc}")
+            QMessageBox.warning(self, 'Profile', f'Failed to save settings: {exc}')
 
     def comparison_text(self):
         pair = self.comparisons.get(str(self.target_threads()))
         if pair:
-            return f"clamdscan {pair[0]:.0f}   •   Unix {pair[1]:.0f} plików/s"
-        return "Brak porównania dla tego profilu"
+            return f'clamdscan {pair[0]:.0f}   •   Unix {pair[1]:.0f} files/s'
+        return 'No comparison for this profile'
 
     def selected_method(self):
         if self.method.currentIndex():
@@ -2589,11 +2571,11 @@ class Panel(QWidget):
 
     def finish_comparison(self, job):
         if job.error or job.stop.is_set() or not job.scores:
-            self.benchmark_progress(0, job.error or "Porównanie anulowane.")
+            self.benchmark_progress(0, job.error or 'Comparison cancelled.')
         else:
             self.comparisons[str(job.workers)] = [job.scores[1], job.scores[2]]
             self.save_profile()
-            self.benchmark_progress(6, f"Mediana z 3 prób • limit {job.workers} • {self.comparison_text()}")
+            self.benchmark_progress(6, f'Median of 3 trials • limit {job.workers} • {self.comparison_text()}')
         self.comparison_label.setText(self.comparison_text())
         self.refresh_header()
 
@@ -2622,7 +2604,7 @@ class Panel(QWidget):
         self.bench_status.setText(message)
 
     def show_rate(self, n, rate):
-        self.rates[n].setText(f"Zadania: {n}\n{rate:.0f} plików/s")
+        self.rates[n].setText(f'Tasks: {n}\n{rate:.0f} files/s')
 
     def cancel_benchmark(self):
         if self.benchmark:
@@ -2648,7 +2630,7 @@ class Panel(QWidget):
         self.display_scores(self.scores)
         self.set_engine(self.multithread)
         if job.error or job.stop.is_set():
-            self.benchmark_progress(0, (job.error or "Benchmark anulowany.") + " Zachowano poprzednie ustawienia.")
+            self.benchmark_progress(0, (job.error or "Benchmark anulowany.") + ' The previous settings have been retained.')
         else:
             self.bench_bar.setValue(self.bench_bar.maximum())
             self.show_recommendation()
@@ -2664,47 +2646,47 @@ class Panel(QWidget):
         l.setSpacing(10)
         outer.addWidget(self.scan_setup)
         self.plan_row = QHBoxLayout()
-        self.plan_button = QPushButton("Zmień harmonogram…")
+        self.plan_button = QPushButton('Change the schedule...')
         self.plan_button.clicked.connect(self.open_plan)
         self.plan_row.addWidget(self.plan_button)
         outer.addLayout(self.plan_row)
-        self.engine = QLabel("Sprawdzam dostępność silnika…")
+        self.engine = QLabel('Checking engine availability...')
         self.engine.setWordWrap(True)
         self.engine.setObjectName("hint")
         overview = QHBoxLayout()
         overview.addWidget(self.engine, 1)
         l.addLayout(overview)
         engine_row = self.engine_row = QHBoxLayout()
-        self.enable_btn = QPushButton("Włącz tryb wielowątkowy (hasło)")
+        self.enable_btn = QPushButton('Enable multifaceted mode (password)')
         self.enable_btn.hide()
         self.enable_btn.clicked.connect(self.enable_multithread)
         engine_row.addWidget(self.enable_btn)
         self.setup_profiles()
-        self.profile.setToolTip("Wybór profilu zmienia MaxThreads w konfiguracji clamd. Wymaga hasła i restartu ClamAV.")
+        self.profile.setToolTip('The selection of the profile changes MaxThreads in the clamd configuration. It requires a password and ClamAV restart.')
         engine_row.addWidget(self.profile)
-        self.sync_btn = QPushButton("Ustaw limit")
+        self.sync_btn = QPushButton('Set the limit')
         self.sync_btn.clicked.connect(lambda: self.sync_profile())
         self.sync_btn.setToolTip(self.profile.toolTip())
         engine_row.addWidget(self.sync_btn)
-        self.performance_button = QPushButton("Wydajność")
+        self.performance_button = QPushButton('Performance')
         self.performance_button.clicked.connect(lambda: (self.tabs.setCurrentWidget(self.settings),
                                                           self.settings.setCurrentWidget(self.performance)))
         overview.addWidget(self.performance_button)
         self.thread_hint = QLabel()
         self.thread_hint.setWordWrap(True)
         self.thread_hint.setObjectName("hint")
-        self.full_speed = QCheckBox("Używaj normalnego priorytetu zamiast niskiego (clamscan)")
+        self.full_speed = QCheckBox('Use normal priority instead of low (clamscan)')
         row = QGridLayout()
         row.setSpacing(10)
         self.scan_buttons = [self.quick, self.profile, self.sync_btn, self.full_speed, self.enable_btn]
         for n, (symbol, text, sub, tip, fn) in enumerate((
-                ("home", "Skan katalogu domowego", "Twoje pliki i pamięć podręczna", "", self.quick_scan),
-                ("system", "Pełny skan systemu", "Wszystkie dostępne pliki", "Pliki roota, do których nie masz dostępu, są pomijane.",
+                ("home", 'Home Folder Scan', 'Your files and cache', "", self.quick_scan),
+                ("system", 'Full system scan', 'All available files', "Root files that you don't have access to are ignored.",
                  self.full_scan),
-                ("changes", "Skan zmian", "Zmiany w katalogu domowym",
-                 "Szybki, ale nie wykryje starych plików po nowych sygnaturach – od czasu do czasu zrób pełny skan.",
+                ("changes", 'Changes scan', 'Changes in the home directory',
+                 "Quick, but it won't detect old files after new signatures from time to time do a full scan.",
                  self.incremental_scan),
-                ("folder", "Skanuj folder…", "Lub upuść pliki w oknie", "", self.folder_scan))):
+                ("folder", 'Scan the folder...', 'Or drop files in the window', "", self.folder_scan))):
             b = QPushButton()
             labels = QVBoxLayout(b)
             labels.setSizeConstraint(QVBoxLayout.SizeConstraint.SetMinimumSize)
@@ -2724,7 +2706,7 @@ class Panel(QWidget):
             b.clicked.connect(fn)
             row.addWidget(b, n // 2, n % 2)
             self.scan_buttons.append(b)
-        title = QLabel("Co chcesz przeskanować?")
+        title = QLabel('What do you want to scan?')
         title.setObjectName("section")
         l.insertWidget(0, title)
         l.insertLayout(1, row)
@@ -2740,22 +2722,22 @@ class Panel(QWidget):
         live.addWidget(self.scan_title)
         self.live_mode = QComboBox()
         self.live_mode.addItems(LOAD_MODES)
-        self.live_mode.setMinimumWidth(self.live_mode.fontMetrics().horizontalAdvance("Adaptacyjny") + 54)
+        self.live_mode.setMinimumWidth(self.live_mode.fontMetrics().horizontalAdvance("Adaptive") + 54)
         self.live_mode.setCurrentIndex(self.load_mode.currentIndex())
-        self.live_mode.setAccessibleName("Regulacja obciążenia skanu")
+        self.live_mode.setAccessibleName('Scan load adjustment')
         self.live_mode.activated.connect(self.change_load_mode)
         controls.addWidget(self.live_mode)
         self.load_limit = QComboBox()
         self.load_limit.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
-        self.load_limit.setMinimumWidth(self.load_limit.fontMetrics().horizontalAdvance("Limit zadań: 14") + 64)
-        self.load_limit.setAccessibleName("Limit zadań bieżącego skanu")
-        self.load_limit.setToolTip("Zmienia tylko ten skan. Rozpoczęte partie zostaną dokończone.")
+        self.load_limit.setMinimumWidth(self.load_limit.fontMetrics().horizontalAdvance('Task Limit: 14') + 64)
+        self.load_limit.setAccessibleName('Current scan task limit')
+        self.load_limit.setToolTip("Changes only this scan. Started batches will finish.")
         self.load_limit.activated.connect(lambda _: self.apply_load())
         controls.addWidget(self.load_limit)
-        self.pause_btn = QPushButton("Wstrzymaj")
+        self.pause_btn = QPushButton('Pause')
         self.pause_btn.clicked.connect(self.toggle_pause)
         controls.addWidget(self.pause_btn)
-        self.cancel_btn = QPushButton("Anuluj")
+        self.cancel_btn = QPushButton('Cancel')
         self.cancel_btn.setObjectName("danger")
         self.cancel_btn.setEnabled(False)
         self.cancel_btn.clicked.connect(self.cancel_scan)
@@ -2764,17 +2746,15 @@ class Panel(QWidget):
         self.load_info = QLabel()
         self.load_info.setObjectName("hint")
         self.load_info.setWordWrap(True)
-        self.load_info.setToolTip("PSI I/O pokazuje, ile czasu wszystkie aktywne zadania czekały na I/O "
-                                  "(średnia 10 s). Od 5% skan ogranicza się do jednego zadania, "
-                                  "poniżej 2% wraca do zwykłego limitu. Rozpoczęte partie kończą pracę.")
+        self.load_info.setToolTip('I/O PSI shows the average time all active tasks waited for I/O over 10 seconds. At 5%, scanning is limited to one task. Below 2%, the normal limit resumes. Started batches finish.')
         self.load_info.hide()
         live.addWidget(self.load_info)
         self.bar = QProgressBar()
-        self.bar.setFormat("%p%    •    %v / %m plików")
+        self.bar.setFormat('%p%    •    %v / %m files')
         live.addWidget(self.bar)
         metrics = QHBoxLayout()
         self.metrics = []
-        for name in ("Ostatnie 15 s", "Średnia", "Pozostało", "Wykrycia"):
+        for name in ('Last 15 s', 'Mean', 'Remaining', 'Detections'):
             label = QLabel()
             label.setObjectName("rate")
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -2786,13 +2766,13 @@ class Panel(QWidget):
         self.chart = SpeedChart()
         chart_row.addWidget(self.chart, 2)
         self.volume = QLabel()
-        self.volume.setToolTip("Rozmiary plików z listy skanu. Transfer to średnia z ostatnich 15 s.")
+        self.volume.setToolTip('File sizes from the scan list. Transfer is the average of the last 15 s.')
         chart_row.addWidget(self.volume, 1)
         live.addLayout(chart_row)
         self.resources_label = QLabel()
         self.resources_label.setObjectName("hint")
         self.resources_label.setWordWrap(True)
-        self.resources_label.setToolTip("CPU całej maszyny i RAM (RSS) procesu silnika. Wątki według STATS clamd.")
+        self.resources_label.setToolTip('CPU of the entire machine and RAM (RSS) engine process. Threads according to STATS clamp.')
         live.addWidget(self.resources_label)
         self.current = QLabel("")
         self.current.setTextFormat(Qt.TextFormat.PlainText)
@@ -2807,7 +2787,7 @@ class Panel(QWidget):
         palette = self.scan_out.palette()
         palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(self.muted))
         self.scan_out.setPalette(palette)
-        self.scan_out.setPlaceholderText("Tu zobaczysz postęp i wyniki. Skanowanie nie usuwa plików.")
+        self.scan_out.setPlaceholderText('Here you will see progress and results. Scanning does not delete files.')
         self.scan_out.setMinimumHeight(78)
         l.addWidget(self.scan_out)
         return w
@@ -2826,28 +2806,28 @@ class Panel(QWidget):
         if changed or not self.bench_status.text():
             self.show_recommendation()
         limit = self.status.get("threads")
-        self.sync_btn.setText(f"Ustaw limit na {self.target_threads()}")
+        self.sync_btn.setText(f'Set the limit to {self.target_threads()}')
         self.sync_btn.setVisible(mt and limit != self.target_threads())
-        self.thread_hint.setText(f"Aktualny limit wątków • {limit or 'brak danych'}. Zmiana wymaga hasła i restartu ClamAV.")
-        self.engine.setText(f"Limit wątków ClamAV • {limit or 'brak danych'}" if mt else
-                            "ClamAV • jeden wątek")
+        self.thread_hint.setText(f"Current thread limit • {limit or 'no data'} • Changing this requires authorization and a ClamAV restart.")
+        self.engine.setText(f"ClamAV thread limit • {limit or 'no data'}" if mt else
+                            'ClamAV • one thread')
         self.enable_btn.setVisible(not mt and bool(shutil.which("setfacl")))
-        self.enable_btn.setToolTip(f"Usługa {linux.DAEMON}, konfiguracja {CONF}")
+        self.enable_btn.setToolTip(f'Service {linux.DAEMON}, Configuration {CONF}')
 
     def show_recommendation(self):
         if not self.multithread:
-            text = "Benchmark wymaga działającego clamd i dostępu do jego gniazda."
+            text = 'Benzmark requires a working clamp and access to its nest.'
         elif self.scores:
-            text = f"Najlepszy wynik • liczba zadań: {self.best} • {self.scores[self.best]:.0f} plików/s (mediana)"
+            text = f'Best score • number of tasks: {self.best} • {self.scores[self.best]:.0f} files/s (median)'
         else:
-            text = "Brak wyników. Przed testem zamknij inne obciążające programy."
+            text = 'No results. Close other incriminating programs before the test.'
         self.bench_status.setText(text)
 
     def enable_multithread(self):
         try:
             script = socket_script(local_socket())
         except (ValueError, OSError) as exc:
-            QMessageBox.warning(self, "Gniazdo clamd", str(exc))
+            QMessageBox.warning(self, 'Clamd Nest', str(exc))
             return
         self.enable_btn.setEnabled(False)
         p = self.admin_process()
@@ -2856,8 +2836,8 @@ class Panel(QWidget):
 
     def enable_done(self, code, err):
         self.enable_btn.setEnabled(True)
-        QMessageBox.information(self, "Tryb wielowątkowy",
-                                "Włączono." if code == 0 else f"Nie udało się:\n{err.strip() or 'anulowano'}")
+        QMessageBox.information(self, 'Multifaceted mode',
+                                "It's on." if code == 0 else f"Failed:\n{err.strip() or 'anulowano'}")
         self.refresh_header()
 
     def scanning(self):
@@ -2873,24 +2853,24 @@ class Panel(QWidget):
         roots = request.get("roots") if isinstance(request, dict) else None
         if not isinstance(roots, list) or not roots or not all(
                 isinstance(root, str) and os.path.isabs(root) and os.path.exists(root) for root in roots):
-            return "Błędne albo nieistniejące ścieżki"
+            return 'Misguided or non-existent paths'
         if self.scanning():
-            return "Panel już skanuje"
+            return 'The panel is already scanning.'
         self.show()
         self.raise_()
         self.tabs.setCurrentIndex(0)
         label = request.get("label") if isinstance(request.get("label"), str) else ""
-        self.start_scan(label[:80] or "skan z wiersza poleceń", roots)
-        return "OK" if self.busy else "Nie rozpoczęto skanu"
+        self.start_scan(label[:80] or 'command line scan', roots)
+        return "OK" if self.busy else 'No scan started'
 
     def quick_scan(self):
-        self.start_scan("skan katalogu domowego", [str(Path.home())])
+        self.start_scan('home directory scan', [str(Path.home())])
 
     def full_scan(self):
-        if QMessageBox.question(self, "Pełny skan",
-                                "Skan całego systemu może trwać długo i obciąża dysk i procesor. Zacząć?") \
+        if QMessageBox.question(self, 'Full scan',
+                                'A scan of the entire system can take a long time and burden the disk and processor.') \
                 == QMessageBox.StandardButton.Yes:
-            self.start_scan("pełny skan", ["/"], full=True)
+            self.start_scan('full scan', ["/"], full=True)
 
     def incremental_since(self):
         """Starsze wersje zapisywały skany domowe tylko w historii."""
@@ -2907,12 +2887,12 @@ class Panel(QWidget):
         try:
             with history.connect() as db:
                 rows = db.execute("""SELECT started, report FROM scans
-                                     WHERE status IN ('Zakończono', 'Wykrycia') ORDER BY id DESC""")
+                                     WHERE status IN ('Completed', 'Detections', 'Zakończono', 'Wykrycia') ORDER BY id DESC""")
                 for started, raw in rows:
                     try:
                         report = json.loads(raw)
                         if (not isinstance(report, dict) or report.get("roots") != [str(Path.home())]
-                                or report.get("incremental") or str(report.get("label")).casefold().endswith("skan zmian")
+                                or report.get("incremental") or str(report.get("label")).casefold().endswith(('changes scan', 'skan zmian'))
                                 or report.get("errors") or report.get("limited")
                                 or not (report.get("done") or report.get("cached"))
                                 or report.get("done") != report.get("total", report.get("done"))):
@@ -2929,15 +2909,15 @@ class Panel(QWidget):
     def incremental_scan(self):
         since = self.incremental_since()
         if since is None:
-            QMessageBox.information(self, "Brak skanu odniesienia",
-                                    "Najpierw ukończ skan katalogu domowego lub całego systemu.")
+            QMessageBox.information(self, 'No reference scan',
+                                    'First complete the scan of the home directory or the whole system.')
             return
-        self.start_scan("skan zmian", [str(Path.home())], since=since, full=True)
+        self.start_scan('changes scan', [str(Path.home())], since=since, full=True)
 
     def folder_scan(self):
-        d = QFileDialog.getExistingDirectory(self, "Folder do skanowania", str(Path.home()))
+        d = QFileDialog.getExistingDirectory(self, 'Scan Folder', str(Path.home()))
         if d:
-            self.start_scan("skan folderu", [d])
+            self.start_scan('Folder scan', [d])
 
     def start_scan(self, label, roots, since=None, full=False, usb=None):
         if self.scanning():
@@ -2959,7 +2939,7 @@ class Panel(QWidget):
         self.retry_details = []
         self.changed_paths, self.changed_details = [], []
         self.changed_ok = 0
-        self.bar.setFormat("%p%    •    %v / %m plików")
+        self.bar.setFormat('%p%    •    %v / %m files')
         self.chart.show()
         self.volume.setWordWrap(False)
         self.hash_hits = 0
@@ -2989,11 +2969,10 @@ class Panel(QWidget):
         self.t0, self.cancelled, self.full = time.time(), False, full
         summary = ", ".join(self.roots[:3])
         if len(self.roots) > 3:
-            summary += f" i jeszcze {len(self.roots) - 3}"
-        self.scan_out.setPlainText(f"{label}: {summary}\nMetoda: {self.scan_method}\nWyszukiwanie plików…\n")
+            summary += f' And more. {len(self.roots) - 3}'
+        self.scan_out.setPlainText(f'{label}: {summary}\nMethod: {self.scan_method}\nFile Search...\n')
         if local_home:
-            self.scan_out.appendPlainText("SELinux • antivirus_can_scan_system jest wyłączone. "
-                                          "Katalogi domowe skanuję lokalnie z uprawnieniami użytkownika.")
+            self.scan_out.appendPlainText('SELinux • antivirus_can_scan_system is disabled. I scan home folders locally with user permissions.')
         for b in self.scan_buttons:
             b.setEnabled(False)
         self.bench_start.setEnabled(False)
@@ -3013,7 +2992,7 @@ class Panel(QWidget):
         self.done = self.total = self.omitted = self.denied = self.missing = self.limited = self.cached = 0
         self.clean = array("I")  # indeksy plików z listy z potwierdzonym wynikiem OK
         self.bad = array("I")  # indeksy plików z wynikiem innym niż OK: usuwane z pamięci
-        self.current.setText("Wyszukiwanie plików…")
+        self.current.setText('File Search...')
         try:
             self.tmp = tempfile.TemporaryDirectory(prefix="clampanel-")
         except OSError as exc:
@@ -3025,7 +3004,7 @@ class Panel(QWidget):
                 and self.roots == [str(Path.home())]):
             skip.extend(volatile_dirs())
             self.volatile_skipped = True
-            self.scan_out.appendPlainText("Wykluczono cache przeglądarek i wybrane bazy LevelDB.")
+            self.scan_out.appendPlainText('Caches of browsers and selected LevelDB bases were excluded.')
         # Porównuj wykluczenia i nośniki bez zapisywania dodatkowych ścieżek w historii.
         if skip or self.scan_mounts:
             context = json.dumps([sorted(skip), self.scan_mounts], sort_keys=True)
@@ -3040,7 +3019,7 @@ class Panel(QWidget):
         self.live.show()
         self.pause_btn.setVisible(self.multithread)
         self.pause_btn.setEnabled(True)
-        self.pause_btn.setText("Wstrzymaj")
+        self.pause_btn.setText('Pause')
         self.live_mode.setVisible(self.multithread)
         self.load_info.hide()
         self.load_limit.setVisible(self.multithread)
@@ -3048,7 +3027,7 @@ class Panel(QWidget):
         self.load_limit.clear()
         for level in sorted({1, *LEVELS}):
             if level <= self.target_threads():
-                self.load_limit.addItem(f"Limit zadań: {level}", level)
+                self.load_limit.addItem(f'To-do limit: {level}', level)
         self.load_limit.setCurrentIndex(self.load_limit.count() - 1)
         self.render_progress()
         self.tick.start(500)
@@ -3073,27 +3052,27 @@ class Panel(QWidget):
             return
         data = self.status.get("load", {})
         if self.load_mode.currentIndex() == 1 and not data:
-            self.effective_limit, reason = 0, "odczyt obciążenia"
+            self.effective_limit, reason = 0, 'load reading'
         else:
             self.effective_limit, reason = self.policy.decide(
                 self.load_mode.currentText(), self.load_limit.currentData(), data)
         limit = self.load_limit.currentData()
-        state = f"Bieżący limit: {self.effective_limit} z {limit}" if self.effective_limit else "Pauza automatyczna"
+        state = f'Current limit: {self.effective_limit} z {limit}' if self.effective_limit else 'Automatic pause'
         if self.manual_pause:
-            state = "Pauza ręczna"
+            state = 'Hand pause'
         info = [state, reason]
         if self.load_mode.currentIndex() == 1 and data:
             if data.get("other_cpu") is not None:
-                info.append(f"CPU poza skanerem {data['other_cpu']:.0f}%")
+                info.append(f"CPU outside scanner {data['other_cpu']:.0f}%")
             if data.get("temperature") is not None:
                 info.append(f"{data['temperature']:.0f} °C")
             pressure = data.get("io_pressure")
-            info.append(f"PSI I/O {pressure:.2f}%" if pressure is not None else "PSI I/O niedostępne")
+            info.append(f"PSI I/O {pressure:.2f}%" if pressure is not None else 'PSI I/O not available')
         self.load_info.setText("   •   ".join(info))
         self.load_info.setVisible(self.load_mode.currentIndex() != 0)
         self.paused = self.manual_pause or self.effective_limit == 0
         self.pause_btn.setEnabled(bool(self.effective_limit) or self.manual_pause)
-        self.pause_btn.setText("Wznów" if self.manual_pause else "Wstrzymaj")
+        self.pause_btn.setText('Resume' if self.manual_pause else 'Pause')
         if self.paused:
             self.walker.resume.clear()
         else:
@@ -3121,7 +3100,7 @@ class Panel(QWidget):
             return
         if self.changed_worker:
             worker = self.changed_worker
-            title = f"Zmienione pliki • próba {max(1, worker.attempt)}/3 • zakończono {len(worker.results)}/{len(worker.paths)}"
+            title = f'Changed Files • Sample {max(1, worker.attempt)}/3 • Completed {len(worker.results)}/{len(worker.paths)}'
             self.scan_title.setText("Wstrzymano" if self.paused else title)
             self.recent.setText(title)
             self.bar.setValue(len(worker.results))
@@ -3133,13 +3112,12 @@ class Panel(QWidget):
         self.chart.points = self.rates.points
         self.chart.update()
         transfer = f"{mbps:.1f} MB/s" if self.paused_at is None else "—"
-        self.volume.setText(f"<b>{transfer}</b>  •  {self.scanned_bytes / 1e9:.3f} GB<br>"
-                            f"Wykres 60 s  •  maks. {self.rates.peak:.0f} plików/s")
+        self.volume.setText(f'<b>{transfer}</b>  •  {self.scanned_bytes / 1000000000.0:.3f} GB<br>Figure 60 s • max. {self.rates.peak:.0f} files/s')
         if self.multithread:
             pid = self.status.get("pid")
             active = self.status.get("active")
             workers = f"{active}/{self.status['threads']}" if active is not None else "—"
-            engine = f"clamd   •   Zajęte wątki: {workers}"
+            engine = f'clamd • Threads taken: {workers}'
         else:
             pid = self.running[0].processId() if self.running else None
             engine = "clamscan"
@@ -3150,11 +3128,11 @@ class Panel(QWidget):
         average = self.done / max(0.1, elapsed)
         eta = "—"
         if self.paused:
-            title = "Kończenie partii…" if self.running else "Wstrzymano"
+            title = 'Ending the party...' if self.running else "Wstrzymano"
         elif self.listing:
-            title = f"Wyszukiwanie • {self.total:,} plików".replace(",", " ")
+            title = f'Search • {self.total:,} files'.replace(",", " ")
         else:
-            title = f"Skanowanie • {int(elapsed // 60)} min {int(elapsed % 60):02d} s"
+            title = f'Scanning • {int(elapsed // 60)} min {int(elapsed % 60):02d} s'
             if self.limited and self.auto_retry.isChecked():
                 self.resources_label.setText(self.resources_label.text() + f"   •   Do ponowienia: {self.limited}")
             if average and recent and not (self.limited and self.auto_retry.isChecked()) and (
@@ -3162,13 +3140,13 @@ class Panel(QWidget):
                 seconds = int(max(0, self.total - self.done - self.limited - self.missing) / average)
                 eta = f"{seconds // 60} min {seconds % 60:02d} s"
         self.scan_title.setText(title)
-        values = (f"{recent:.0f} plików/s" if self.paused_at is None else "—",
-                  f"{average:.0f} plików/s", eta, self.found)
+        values = (f'{recent:.0f} files/s' if self.paused_at is None else "—",
+                  f'{average:.0f} files/s', eta, self.found)
         for (name, label), value in zip(self.metrics, values, strict=True):
             label.setText(f"<span>{name}</span><br><b>{value}</b>")
-        progress = f"{self.done:,} sprawdzonych" if self.listing else f"{100 * self.done / max(1, self.total):.1f}%"
-        text = f"{title}   •   {progress}   •   wykrycia: {self.found}"
-        self.recent_title.setText("Bieżący skan")
+        progress = f'{self.done:,} verified' if self.listing else f"{100 * self.done / max(1, self.total):.1f}%"
+        text = f'{title}   •   {progress}   • detection: {self.found}'
+        self.recent_title.setText('Current scan')
         self.recent.setText(text)
         self.tray.setToolTip(self.tray_status + "\n" + text)
         if not self.listing:
@@ -3211,14 +3189,14 @@ class Panel(QWidget):
         if self.cancelled or self.fatal:
             return self.scan_end()
         if self.walker.tail is not None:
-            self.scan_out.appendPlainText(f"Na końcu skanu po poprzednim przekroczeniu limitu: {self.total - self.walker.tail}")
+            self.scan_out.appendPlainText(f'At the end of the scan after the previous exceeding limit: {self.total - self.walker.tail}')
         if self.cached:
             count = f"{self.cached:,}".replace(",", " ")
-            self.scan_out.appendPlainText(f"Niezmienione od czystego wyniku, bez ponownego skanu: {count}")
+            self.scan_out.appendPlainText(f'Unchanged from pure result, without re-scan: {count}')
         if not self.total:
-            self.scan_out.appendPlainText("Brak plików do przeskanowania.")
+            self.scan_out.appendPlainText('No files to scan.')
             return self.scan_end()
-        self.scan_out.appendPlainText(f"Plików do przeskanowania: {self.total:,}".replace(",", " "))
+        self.scan_out.appendPlainText(f'Scan Files: {self.total:,}'.replace(",", " "))
         self.bar.setRange(0, self.total)
         self.render_progress()
         if not self.multithread:
@@ -3279,12 +3257,12 @@ class Panel(QWidget):
             count = bounded_count(self.walker.sizes, self.sent, count)
             batch = list(islice(self.stream, count))
             if len(batch) != count:
-                raise OSError("Niepełna lista plików.")
+                raise OSError('Incomplete file list.')
         except OSError as exc:
             self.fatal = str(exc)
             self.scan_end()
             return False
-        self.current.setText("Pierwszy plik w partii: " + batch[0].decode(errors="replace").strip()[-85:])
+        self.current.setText('The first file in the batch: ' + batch[0].decode(errors="replace").strip()[-85:])
         offset = self.sent
         self.sent += count
         if self.direct:
@@ -3350,14 +3328,14 @@ class Panel(QWidget):
             return self.scan_end()
         if error:
             if not isinstance(error, OSError):
-                self.fatal = f"Skan niepełny. {error}"
+                self.fatal = f"The scan's incomplete. {error}"
                 return self.scan_end()
             self.socket_failures += 1
             if self.direct:
                 # Resztę tej partii sprawdzi clamdscan. Kolejne partie wracają do gniazda, bo tylko ono
                 # zasila pamięć czystych wyników; dopiero powtarzające się awarie wyłączają je na stałe.
-                scope = "do końca skanu" if self.socket_failures >= 3 else "dla reszty tej partii"
-                note = f"Gniazdo: {error}. Przechodzę na clamdscan {scope}."
+                scope = 'up to the end of the scan' if self.socket_failures >= 3 else 'for the rest of this lot'
+                note = f"Nest: {error}I'm going to clammscan. {scope}."
                 self.scan_out.appendPlainText(note)
                 self.messages.append(note)
                 self.scan_method = "Unix → clamdscan"
@@ -3416,11 +3394,11 @@ class Panel(QWidget):
         self.clean_writer.start()
 
     def record_missing(self, path):
-        self.omissions.append(omission(path, "Plik zniknął po utworzeniu listy"))
+        self.omissions.append(omission(path, 'File disappeared after creating the list'))
         self.omitted = len(self.omissions)
         self.missing += 1
         if self.missing <= 50:
-            self.messages.append("Plik zniknął: " + path.decode(errors="replace"))
+            self.messages.append('File disappeared: ' + path.decode(errors="replace"))
 
     def record_hit(self, line):
         note = ai_log_note(line)
@@ -3429,14 +3407,14 @@ class Panel(QWidget):
             if mode == "manual":
                 self.false_positives.append({"detection": line, "sha256": digest,
                                              "identity": identity(line.rsplit(": ", 1)[0])})
-                self.scan_out.appendPlainText("Zweryfikowany fałszywy alarm • " + line)
+                self.scan_out.appendPlainText('Verified false alarm • ' + line)
                 return
             try:
-                target = Path(self.tmp.name) / f"kontrola-{len(self.detections)}.jsonl"
+                target = Path(self.tmp.name) / f'Control-{len(self.detections)}.jsonl'
                 target.write_bytes(suffix)
                 self.log_checks[len(self.detections)] = (digest, changed, target, mode)
             except OSError:
-                self.messages.append("Nie udało się przygotować dziennika do kontroli. " + line)
+                self.messages.append("Couldn't get the log ready for inspection. " + line)
         self.found += 1
         self.detections.append(line)
         # Tożsamość zaraz po wykryciu: po zmianie nazwy panel odnajdzie plik po i-węźle.
@@ -3452,7 +3430,7 @@ class Panel(QWidget):
         proc = QProcess(self)
         proc.slot = -1
         self.running.append(proc)
-        self.current.setText("Weryfikacja dzienników AI…")
+        self.current.setText('Verification of AI logs...')
         args = ["--allmatch", "--alert-exceeds-max", "--alert-encrypted", "--no-summary"]
         for index, (_, _, target, _) in checks.items():
             args.extend([self.detections[index].rsplit(": ", 1)[0], str(target)])
@@ -3481,13 +3459,13 @@ class Panel(QWidget):
                     self.detected_files.pop(index)
                     self.false_positives.append({"detection": line, "sha256": digest, mode: True,
                                                  "identity": identity(path)})
-                    msg = ("Automatycznie zweryfikowany fałszywy alarm AI • " if mode == "auto_ai"
-                           else "Dopisek OK, wcześniejszy fałszywy alarm • ") + line
+                    msg = ('Automatically verified false alarm AI • ' if mode == "auto_ai"
+                           else 'Appendix OK, earlier false alarm • ') + line
                 else:
-                    msg = "Nie potwierdzono fałszywego alarmu w dzienniku AI • " + line
+                    msg = 'False alarm not confirmed in the AI log • ' + line
                     for alert in sorted((original - {line}) | added):
                         if alert.endswith(" FOUND"):
-                            self.messages.append(alert.replace(str(target) + ": ", path + " (kontrola): ", 1))
+                            self.messages.append(alert.replace(str(target) + ": ", path + ' (control): ', 1))
                 self.messages.append(msg)
                 self.scan_out.appendPlainText(msg)
             self.scan_end()
@@ -3532,19 +3510,17 @@ class Panel(QWidget):
                 if failed or (code == 1 and not (proc.hits or proc.limits)):
                     # Diagnostyka: bez tego nie wiadomo, który plik z partii wywołał błąd.
                     pending = [os.fsdecode(f).rstrip("\n") for f in proc.batch[proc.completed:]]
-                    self.messages.append(f"DIAG kod={code} wyjście={proc.extra} "
-                                         f"pliki od pierwszego bez wyniku ({len(pending)}): {pending}")
+                    self.messages.append(f'DIAG code={code} output={proc.extra} files from the first without result ({len(pending)}): {pending}')
                     if not proc.reported_error:
                         self.errors += 1
                     detail = proc.detail or (proc.errorString() if status != QProcess.ExitStatus.NormalExit
-                                             else "Skaner nie podał przyczyny błędu.")
-                    self.fatal = f"Skan niepełny ({cmd[0]}, kod {code}). {detail}"
+                                             else "The scanner didn't give us the reason for the error.")
+                    self.fatal = f'Incomplete scan ({cmd[0]}, code {code}). {detail}'
                     if cmd[0] == "clamdscan" and code == 2 and linux.restricted_home_scan(self.roots):
-                        self.fatal += (" SELinux może ograniczać dostęp systemowego clamd do katalogu domowego. "
-                                       "Wybierz metodę Automatyczny, aby użyć lokalnego clamscan.")
+                        self.fatal += (" SELinux can limit your system's clamp access to your home directory. Select Auto method to use local clampscan.")
                 elif slot is not None:
                     if proc.completed != count:
-                        self.fatal = f"Skan niepełny. Otrzymano wyniki dla {proc.completed} z {count} plików w partii."
+                        self.fatal = f'Scan incomplete. Results received for {proc.completed} z {count} files in the batch.'
                     else:
                         return self.dispatch()
             self.scan_end()
@@ -3578,7 +3554,7 @@ class Panel(QWidget):
                     self.queue_limit(index, path, line.rpartition(": ")[2].removesuffix(" FOUND"))
                     continue
                 self.limited += 1
-                self.messages.append("Przekroczony limit analizy, brak werdyktu. " + line)
+                self.messages.append('Over-the-counter analysis, no verdict. ' + line)
                 continue
             if line.startswith("ERROR:") or line.endswith(" ERROR"):
                 if (proc.completed < proc.count and
@@ -3632,7 +3608,7 @@ class Panel(QWidget):
         self.limit_reasons[index] = str(reason)
         self.limited += 1
         if self.limited == 1 and self.auto_retry.isChecked():
-            self.scan_out.appendPlainText("Po głównym skanie panel ponownie sprawdzi pliki z przekroczonym limitem.")
+            self.scan_out.appendPlainText('After the main scan, the panel will re-check files with the exceeded limit.')
 
     def start_retry(self):
         number = len(self.retry_rounds) + 1
@@ -3650,10 +3626,9 @@ class Panel(QWidget):
                                  getattr(self, "clean_writer", None))
         self.retry_since = self.elapsed()
         self.retry.finished.connect(self.finish_retry, Qt.ConnectionType.QueuedConnection)
-        self.scan_out.appendPlainText(f"\nPonowna analiza {number}/2 • plików: {len(targets)} • "
-                                      f"do {settings.seconds // 60} min na plik • {settings.depth} poziomów archiwum")
+        self.scan_out.appendPlainText(f'\nRe-analysis {number}/2 • files: {len(targets)} • do {settings.seconds // 60} min per file • {settings.depth} archive levels')
         self.bar.setRange(0, len(targets))
-        self.bar.setFormat("%v / %m plików w tej rundzie    •    %p%")
+        self.bar.setFormat('%v / %m files in this round •    %p%')
         self.resources = Resources()
         self.retry.start()
         self.render_progress()
@@ -3678,7 +3653,7 @@ class Panel(QWidget):
             if isinstance(verdict, Exception):
                 self.errors += 1
                 stats["errors"] += 1
-                self.messages.append(f"{path}: ponowna analiza — {verdict}")
+                self.messages.append(f'{path}: re-analyzes {verdict}')
                 continue
             self.done += 1
             self.scanned_bytes += self.walker.sizes[index]
@@ -3688,13 +3663,13 @@ class Panel(QWidget):
                 continue
             stats["clean"] += 1
             via = " (SHA-256)" if result.copied else ""
-            saved = " • zapisano" if result.saved else ""
-            self.retry_details.append(f"Runda {stats['round']} • OK{via}{saved} • {path}")
+            saved = ' • saved' if result.saved else ""
+            self.retry_details.append(f"Round {stats['round']} • OK{via}{saved} • {path}")
             if result.saved:
                 self.retry_saved.add(index)
                 stats["saved"] += 1
             if result.cache_error:
-                self.messages.append(f"{path}: nie zapisano wyniku OK — {result.cache_error}")
+                self.messages.append(f'{path}: not saved OK result {result.cache_error}')
             if result.copied:
                 self.hash_hits += 1
                 stats["copies"] += 1
@@ -3705,32 +3680,31 @@ class Panel(QWidget):
         elapsed = int(self.elapsed() - self.retry_since)
         stage = worker.stage
         if self.cancelled:
-            stage = "Anulowanie"
+            stage = 'Cancellation'
         elif self.paused:
-            stage = "Kończenie zadań" if worker.active else "Wstrzymano"
-        title = f"Ponowna analiza {stats['round']}/2"
+            stage = 'End of tasks' if worker.active else "Wstrzymano"
+        title = f"Re-analysis {stats['round']}/2"
         self.scan_title.setText(title)
         self.bar.setValue(stats["processed"])
-        values = (("OK po ponowieniu", sum(r["clean"] for r in self.retry_rounds)), ("Zapisano", len(self.retry_saved)),
-                  ("Bez werdyktu", self.limited), ("Wykrycia", self.found))
+        values = (("OK po ponowieniu", sum(r["clean"] for r in self.retry_rounds)), ('Saved', len(self.retry_saved)),
+                  ('No verdict', self.limited), ('Detections', self.found))
         for (_, label), (name, value) in zip(self.metrics, values):
             label.setText(f"<span>{name}</span><br><b>{value}</b>")
         self.chart.hide()
-        self.volume.setText(f"<b>{stage}</b> • {elapsed // 60} min {elapsed % 60:02d} s"
-                            f" • limit {stats['seconds'] // 60} min na plik • {stats['depth']} poziomów archiwum")
+        self.volume.setText(f"<b>{stage}</b> • {elapsed // 60} min {elapsed % 60:02d} s • limit {stats['seconds'] // 60} min per file • {stats['depth']} archive levels")
         self.volume.setWordWrap(True)
         active = worker.active
-        info = f"Dodatkowy clamd • aktywne zadania: {len(active)} • kopie SHA-256: {stats['copies']}"
+        info = f"Additional clamp • active tasks: {len(active)} • copies of SHA-256: {stats['copies']}"
         if worker.cache is None:
-            info += " • bez zapisu do pamięci"
+            info += ' • without writing to memory'
         if worker.pid:
             _, rss = self.resources.sample(worker.pid)
             if rss is not None:
                 info += f" • RAM: {rss / 2**20:.0f} MiB"
         self.resources_label.setText(info)
-        self.current.setText("W trakcie: " + active[0].decode(errors="replace")[-88:] if active else "")
+        self.current.setText('During: ' + active[0].decode(errors="replace")[-88:] if active else "")
 
-        text = f"{title} • {stats['processed']}/{stats['total']} • {stage} • bez werdyktu: {self.limited}"
+        text = f"{title} • {stats['processed']}/{stats['total']} • {stage} • without a verdict: {self.limited}"
         self.recent.setText(text)
         self.tray.setToolTip(self.tray_status + "\n" + text)
 
@@ -3745,8 +3719,8 @@ class Panel(QWidget):
         self.scan_out.appendPlainText(retry_summary(stats))
         if worker.failure and not self.cancelled:
             stats["failure"] = worker.failure
-            self.scan_out.appendPlainText("Przerwano ponowną analizę. " + worker.failure)
-            self.messages.append("Przerwano ponowną analizę. " + worker.failure)
+            self.scan_out.appendPlainText('The re-analysis has been interrupted. ' + worker.failure)
+            self.messages.append('The re-analysis has been interrupted. ' + worker.failure)
         worker.deleteLater()
         self.scan_end()
 
@@ -3756,13 +3730,13 @@ class Panel(QWidget):
             address = local_socket()
         except OSError as exc:
             self.errors += len(paths)
-            self.changed_details.extend(f"{p.decode(errors='replace')} • brak gniazda: {exc}" for p in paths)
+            self.changed_details.extend(f"{p.decode(errors='replace')} • No socket: {exc}" for p in paths)
             return self.scan_end()
         self.changed_worker = ChangedWorker(paths, address, self.stop_direct, self.walker.resume)
         self.changed_worker.finished.connect(self.finish_changed, Qt.ConnectionType.QueuedConnection)
-        self.scan_out.appendPlainText(f"Ponawiam skan zmienionych plików: {len(paths)} (do 3 prób).")
+        self.scan_out.appendPlainText(f'Re-scan the modified files: {len(paths)} (up to 3 attempts).')
         self.bar.setRange(0, len(paths))
-        self.bar.setFormat("%v / %m zmienionych plików")
+        self.bar.setFormat('%v / %m changed files')
         self.current.clear()
         self.changed_worker.start()
         self.render_progress()
@@ -3774,14 +3748,14 @@ class Panel(QWidget):
         worker.wait()
         self.changed_worker = None
         if worker.failure and not self.cancelled:
-            self.fatal = "Przerwano ponawianie skanu zmienionych plików. " + worker.failure
+            self.fatal = 'The re-scan of the modified files has been interrupted. ' + worker.failure
         for path, attempt, size, verdict in worker.results:
             if isinstance(verdict, LimitExceeded):
                 self.limited += 1
-                outcome = f"bez werdyktu • {verdict}"
+                outcome = f'without a verdict • {verdict}'
             elif isinstance(verdict, Exception):
                 self.errors += 1
-                outcome = f"nie sprawdzono • {verdict}"
+                outcome = f'not checked • {verdict}'
             else:
                 self.done += 1
                 self.scanned_bytes += size
@@ -3790,8 +3764,8 @@ class Panel(QWidget):
                     outcome = "OK"
                 else:
                     self.record_hit(verdict)
-                    outcome = "wykrycie"
-            detail = f"{path.decode(errors='replace')} • próba {attempt}/3 • {outcome}"
+                    outcome = "detection"
+            detail = f"{path.decode(errors='replace')} • sample {attempt}/3 • {outcome}"
             self.changed_details.append(detail)
             self.scan_out.appendPlainText(detail)
         worker.deleteLater()
@@ -3808,7 +3782,7 @@ class Panel(QWidget):
         if self.running or self.retry or self.changed_worker:
             return
         if self.scan_mounts and not self.cancelled and not self.mounts_valid(usb_mounts() or {}):
-            self.fatal = "Skan niepełny. Odłączono nośnik USB."
+            self.fatal = 'The scan is incomplete, the USB device is disconnected.'
         if (self.auto_retry.isChecked() and self.limit_indices and not self.cancelled and not self.fatal
                 and len(self.retry_rounds) < len(RETRY_ROUNDS)
                 and not (self.retry_rounds and self.retry_rounds[-1].get("failure"))):
@@ -3828,7 +3802,7 @@ class Panel(QWidget):
         self.live.hide()
         self.scan_setup.show()
         self.tray.setToolTip(self.tray_status)
-        self.recent_title.setText("Ostatni skan")
+        self.recent_title.setText('Last scan')
         self.recent.setText(getattr(self, "last_summary", ""))
         self.bench_start.setEnabled(self.multithread)
         if self.stream:
@@ -3849,57 +3823,57 @@ class Panel(QWidget):
             self.walker.sizes = array("I")
         secs = int(self.duration)
         if self.cancelled and not self.fatal:
-            status = "Anulowano"
-            result = "Skan anulowany."
+            status = "Cancelled"
+            result = 'Scan canceled.'
         elif self.fatal:
-            status = "Błąd"
+            status = 'Error'
             result = self.fatal
         elif self.errors:
-            status = "Niepełny"
-            result = "Skan niepełny. Nie udało się sprawdzić wszystkich ścieżek."
+            status = 'Incomplete'
+            result = 'The scan was incomplete. It failed to check all the tracks.'
         elif not self.total and not self.cached:
-            status = "Brak plików"
-            result = "Brak plików do sprawdzenia."
+            status = 'No files'
+            result = 'No files to check.'
         else:
-            status = "Wykrycia" if self.found else "Bez werdyktu" if self.limited else "Zakończono"
+            status = 'Detections' if self.found else 'No verdict' if self.limited else 'Completed'
             rate = self.done / max(0.01, self.duration)
-            result = f"Gotowe w {secs // 60} min {secs % 60} s. Średnio {rate:.0f} plików/s."
+            result = f'Ready to go {secs // 60} min {secs % 60} s. Medium {rate:.0f} files/s.'
             if self.denied:
-                result += " Sprawdzono tylko dostępne pliki."
+                result += ' Only available files were checked.'
             if self.limited:
-                result += f" Bez werdyktu, przekroczone limity analizy: {self.limited}."
+                result += f' Without a verdict, the limits of analysis are exceeded: {self.limited}.'
             try:
                 STATE.parent.mkdir(parents=True, exist_ok=True)
-                STATE.write_text(f"{time.strftime('%Y-%m-%d %H:%M')} ({self.scan_label}, znaleziono: {self.found}, bez dostępu: {self.denied}, bez werdyktu: {self.limited})")
+                STATE.write_text(f"{time.strftime('%Y-%m-%d %H:%M')} ({self.scan_label}, found: {self.found}, without access: {self.denied}, without a verdict: {self.limited})")
                 # Pliki bez werdyktu muszą wrócić w kolejnym skanie zmian.
                 home_scan = self.roots == [str(Path.home())] and not self.scan_mounts
                 if (self.full or home_scan) and not self.limited:
                     BASELINE.write_text(str(self.t0))
             except OSError as exc:
-                result += f" Nie udało się zapisać wyniku: {exc}"
+                result += f' Failed to save the result: {exc}'
         if self.multithread and (self.fatal or self.errors):
-            result += f" Sprawdzono {self.done} z {self.total} plików."
+            result += f' Sprawdzono {self.done} z {self.total} files.'
         if self.changed_details:
-            result += f" Zmienione pliki, OK po ponowieniu: {self.changed_ok} z {len(self.changed_details)}."
+            result += f' Changed files, OK after repeating: {self.changed_ok} z {len(self.changed_details)}.'
         if self.false_positives:
-            result += f" Zweryfikowane fałszywe alarmy: {len(self.false_positives)}."
+            result += f' Verified false alarms: {len(self.false_positives)}.'
             automatic = sum(bool(item.get("auto_ai")) for item in self.false_positives)
             if automatic:
-                result += f" W tym automatycznie zweryfikowane alarmy AI: {automatic}."
+                result += f' Including automatically verified AI alarms: {automatic}.'
         if self.missing:
-            result += f" Wśród pominiętych plików zniknęło: {self.missing}."
+            result += f' Among the omitted files disappeared: {self.missing}.'
         if self.retry_rounds:
             recovered = sum(r["clean"] for r in self.retry_rounds)
-            result += f" Po ponownej analizie OK: {recovered}, zapisano w pamięci: {len(self.retry_saved)}."
+            result += f' After re-examination OK: {recovered}, recorded in memory: {len(self.retry_saved)}.'
         if self.hash_hits:
-            result += f" Wśród sprawdzonych dopasowano po SHA-256: {self.hash_hits}."
+            result += f' Among the tested were matched after SHA-256: {self.hash_hits}.'
         if self.cached:
-            result += f" Bez ponownego skanu, niezmienione od czystego wyniku: {self.cached}."
-        result += f" Rozmiar: {self.scanned_bytes / 1e9:.3f} GB. Maks.: {self.rates.peak:.0f} plików/s."
-        self.scan_out.appendPlainText(f"\n{result}\nWykrycia: {self.found}   •   Błędy: {self.errors}   •   Bez werdyktu: {self.limited}   •   Brak dostępu: {self.denied}   •   Inne pominięcia: {self.omitted}")
+            result += f' Without re-scan, unchanged from a clean result: {self.cached}.'
+        result += f' Size: {self.scanned_bytes / 1000000000.0:.3f} GB Max.: {self.rates.peak:.0f} files/s.'
+        self.scan_out.appendPlainText(f'\n{result}\nDetection: {self.found}   • Errors: {self.errors}   • No verdict: {self.limited}   • No access: {self.denied}   • Other omissions: {self.omitted}')
         self.record_scan(status, result)
-        if self.scan_label.startswith("Plan •") or self.scan_label == "skan USB":
-            self.tray.showMessage(self.scan_label, f"{status} • pliki: {self.done} • wykrycia: {self.found} • bez werdyktu: {self.limited}")
+        if self.scan_label.startswith("Plan •") or self.scan_label == 'USB scan':
+            self.tray.showMessage(self.scan_label, f'{status} • files: {self.done} • detection: {self.found} • without a verdict: {self.limited}')
         self.refresh_header()
 
     def record_scan(self, status, result):
@@ -3929,7 +3903,7 @@ class Panel(QWidget):
             if self.history_page.isVisible():
                 self.history_page.refresh()
         except (OSError, sqlite3.Error) as exc:
-            self.scan_out.appendPlainText(f"Nie zapisano raportu w historii. {exc}")
+            self.scan_out.appendPlainText(f"There's no record of a report in history. {exc}")
 
     def ask_plain(self, title, text):
         """Pytanie jako zwykły tekst, domyślnie Nie. Znaczniki w nazwie pliku nie zmienią okna."""
@@ -3952,13 +3926,13 @@ class Panel(QWidget):
         row = QHBoxLayout()
         self.detection_count = plain_label("", "section")
         row.addWidget(self.detection_count, 1)
-        refresh = QPushButton("Odśwież")
+        refresh = QPushButton('Refresh')
         refresh.setObjectName("primary")
         refresh.clicked.connect(self.refresh_detections)
         row.addWidget(refresh)
         layout.addLayout(row)
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Czas", "Plik", "Sygnatura ClamAV", "Ocena"])
+        self.table.setHorizontalHeaderLabels(['Time', 'File', "Sygnatura ClamAV", 'Evaluation'])
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.table.verticalHeader().hide()
@@ -3970,7 +3944,7 @@ class Panel(QWidget):
         self.alert_note.setWordWrap(True)
         layout.addWidget(self.alert_note)
         buttons = QHBoxLayout()
-        self.details_btn = QPushButton("Szczegóły…")
+        self.details_btn = QPushButton('Details...')
         self.details_btn.clicked.connect(self.show_detection)
         self.table.cellDoubleClicked.connect(self.show_detection)
         self.mark_alert = QPushButton()
@@ -3989,10 +3963,10 @@ class Panel(QWidget):
         self.selected_alert = record
         self.details_btn.setEnabled(item is not None)
         self.mark_alert.setEnabled(bool(record and record[0]))
-        self.mark_alert.setText("Cofnij oznaczenie" if record and record[1] else "Oznacz jako fałszywy alarm…")
+        self.mark_alert.setText('Undo designation' if record and record[1] else 'Mark as a false alarm...')
         self.alert_note.setText(record[2] if record else
-                                "Wybierz wykrycie monitora użytkownika, aby sprawdzić szczegóły."
-                                if self.table.rowCount() else "Brak wpisów do wyświetlenia.")
+                                'Select the user monitor detection to check the details.'
+                                if self.table.rowCount() else 'No entries for display.')
 
     def show_detection(self, *_):
         row = self.table.currentRow()
@@ -4000,22 +3974,21 @@ class Panel(QWidget):
             return
         when, path, signature, label = (self.table.item(row, c).text() for c in range(4))
         record = self.table.item(row, 0).data(Qt.ItemDataRole.UserRole)
-        dialog, body, footer = make_dialog(self, "Szczegóły wykrycia", 680)
+        dialog, body, footer = make_dialog(self, 'Details of detection', 680)
         head = QHBoxLayout()
         head.addWidget(plain_label(signature, "badge"), 0, Qt.AlignmentFlag.AlignVCenter)
-        head.addWidget(plain_label("Monitor użytkownika · po zapisie pliku" if record else "clamonacc · ochrona w tle", "hint"), 1)
+        head.addWidget(plain_label('User Monitor · after saving the file' if record else 'clamonacc · protection in the background', "hint"), 1)
         body.addLayout(head)
-        add_fields(body, [("Plik", path), ("Wykryto", when)] + ([("Ocena", label)] if record else []))
+        add_fields(body, [('File', path), ('Detected', when)] + ([('Evaluation', label)] if record else []))
         if record:
             body.addWidget(plain_label(record[2]))
         if record and record[0]:
-            body.addWidget(plain_label("Fałszywy alarm wycisza tylko powiadomienia dla tej samej ścieżki, treści, sygnatury "
-                                       "i wersji bazy. Po zmianie pliku alarm wróci.", "hint"))
+            body.addWidget(plain_label('False alarm only mutes notifications for the same path, content, signature and version of the database. After changing the file, the alarm will return.', "hint"))
             mark = QPushButton(self.mark_alert.text())
             mark.clicked.connect(lambda: (dialog.accept(), self.toggle_alert()))
             footer.addWidget(mark)
         footer.addStretch()
-        close = QPushButton("Zamknij")
+        close = QPushButton('Close')
         close.setObjectName("primary")
         close.clicked.connect(dialog.accept)
         footer.addWidget(close)
@@ -4027,19 +4000,16 @@ class Panel(QWidget):
             return
         key, muted, _ = self.selected_alert
         from experimental import detections
-        scope = ("Uwzględnić też kolejne wiadomości w tym dzienniku rozmowy z AI? "
-                 "Monitor sprawdzi dotychczasową treść i nowe wpisy. Zmiana historii, "
-                 "inne zagrożenie w dopisku lub zmiana bazy przywrócą alarm."
+        scope = ('Also include further messages in this conversation log with AI? Monitor will check the current content and new entries. Changing history, other threats in the note or changing the database will restore alarm.'
                  if key.startswith(detections.CONTEXT) else
-                 "Wyciszyć powiadomienia dla tej samej ścieżki, treści, sygnatury i wersji bazy? "
-                 "Po zmianie pliku alarm wróci.")
-        if not muted and not self.ask_plain("Fałszywy alarm?", scope +
-                "\n\nSkanowanie i kwarantanna pozostaną bez zmian."):
+                 'Silent notifications for the same path, content, signature and database version? After changing the file, the alarm will return.')
+        if not muted and not self.ask_plain('False alarm?', scope +
+                '\n\nScanning and quarantine will remain unchanged.'):
             return
         try:
             detections.mark(ALERT_DIR, key, not muted)
         except detections.ERRORS:
-            self.alert_note.setText("Nie zapisano decyzji. Spróbuj ponownie.")
+            self.alert_note.setText("There's no record of the decision.")
             return
         self.refresh_detections()
 
@@ -4090,22 +4060,22 @@ class Panel(QWidget):
             if m and not m[2].startswith("Heuristics.Limits.Exceeded"):
                 seen[(m[1], m[2])] = datetime.fromtimestamp(us / 1e6).strftime("%Y-%m-%d %H:%M:%S")
         rows = [(ts, path, virus, "clamonacc", None) for (path, virus), ts in seen.items()]
-        info = "Brak danych monitora"
+        info = 'No monitor data available'
         if (PROJECT / "experimental/detections.py").is_file():
             if str(PROJECT) not in sys.path:
                 sys.path.append(str(PROJECT))
             from experimental import detections
             try:
                 recent = detections.recent(ALERT_DIR)
-                info = f"Monitor użytkownika: {len(recent)}"
+                info = f'User Monitor: {len(recent)}'
                 for key, name, sig, note, stamp, hits, muted in recent:
                     ts = datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M:%S")
-                    label = "Oznaczono jako fałszywy" if muted else "Do oceny"
+                    label = 'Marked as false' if muted else 'To be assessed'
                     if key and key.startswith(detections.CONTEXT):
-                        label = "Wyciszono powtórki" if muted else "Możliwy fałszywy alarm"
-                    rows.append((ts, name, sig, label, (key, muted, f"Wykrycia: {hits}. {note}")))
+                        label = 'Replays Mute' if muted else 'Possible false alarm'
+                    rows.append((ts, name, sig, label, (key, muted, f'Detection: {hits}. {note}')))
             except (OSError, sqlite3.Error, ValueError, OverflowError):
-                info = "Nie można odczytać historii monitora"
+                info = 'Could not read the history of the monitor'
         self.detection_count.setText(f"{info}   •   clamonacc: {len(seen)}")
         self.table.setRowCount(0)
         self.select_alert()
@@ -4119,8 +4089,7 @@ class Panel(QWidget):
     # ---------- wykluczenia ----------
     def build_exclusions(self):
         w, l = self.tab_page()
-        note = QLabel("Nowe wykluczenia dotyczą skanów panelu. Panel zawsze uwzględnia ~/.cache. Zmiana listy wymaga hasła, tworzy kopię konfiguracji "
-                      "i restartuje silnik. Jeśli restart się nie uda, panel przywróci poprzednie ustawienia.")
+        note = QLabel('New disclaimers concern panel scans. The panel always takes into account ~/.cache. Change the list requires a password, creates a copy of the configuration and restarts the engine. If the restart fails, the panel will restore the previous settings.')
         note.setObjectName("hint")
         note.setWordWrap(True)
         l.addWidget(note)
@@ -4128,7 +4097,7 @@ class Panel(QWidget):
         columns.setSpacing(10)
         l.addLayout(columns, 1)
         folders, copies = QVBoxLayout(), QVBoxLayout()
-        for column, title in ((folders, "Wykluczone foldery"), (copies, "Kopie konfiguracji")):
+        for column, title in ((folders, 'Unable Folders'), (copies, 'Copies of configurations')):
             columns.addLayout(column, 1)
             heading = QLabel(title)
             heading.setObjectName("section")
@@ -4136,7 +4105,7 @@ class Panel(QWidget):
         self.elist = QListWidget()
         folders.addWidget(self.elist)
         row = QHBoxLayout()
-        for text, fn in (("Dodaj folder…", self.add_exclusion), ("Usuń zaznaczone", self.del_exclusion)):
+        for text, fn in (('Add Folder...', self.add_exclusion), ('Remove Selected', self.del_exclusion)):
             b = QPushButton(text)
             b.clicked.connect(fn)
             b.setObjectName("primary" if fn == self.add_exclusion else "danger")
@@ -4144,7 +4113,7 @@ class Panel(QWidget):
         folders.addLayout(row)
         self.blist = QListWidget()
         copies.addWidget(self.blist)
-        rb = QPushButton("Przywróć wybraną kopię")
+        rb = QPushButton('Restore the selected copy')
         rb.clicked.connect(self.rollback)
         copies.addWidget(rb)
         self.apply_status = QLabel("")
@@ -4166,14 +4135,14 @@ class Panel(QWidget):
             self.blist.addItem(it)
 
     def add_exclusion(self):
-        d = QFileDialog.getExistingDirectory(self, "Folder do wykluczenia", str(Path.home()))
+        d = QFileDialog.getExistingDirectory(self, 'Folder to exclude', str(Path.home()))
         if not d:
             return
         d = os.path.realpath(d).rstrip("/")
         if d in ("", "/home", "/usr", "/etc", "/var", "/boot", str(Path.home())) or "\n" in d:
-            QMessageBox.warning(self, "Odmowa", "Tego folderu nie wolno wykluczyć (zbyt szeroki lub niebezpieczny).")
+            QMessageBox.warning(self, 'Rejection', 'This folder must not be excluded (too wide or dangerous).')
         elif d in exclusions():
-            QMessageBox.information(self, "Już jest", "Ten folder jest już wykluczony.")
+            QMessageBox.information(self, "He's here.", 'This folder is already excluded.')
         else:
             self.apply("add", d)
 
@@ -4185,13 +4154,13 @@ class Panel(QWidget):
     def rollback(self):
         it = self.blist.currentItem()
         if it and QMessageBox.question(
-                self, "Cofnąć?", f"Przywrócić konfigurację z {it.text()}?\n(Obecna też zostanie zapisana jako kopia.)"
+                self, 'Back up?', f'Restore configuration from {it.text()}?\n(The present will also be written as a copy.)'
         ) == QMessageBox.StandardButton.Yes:
             self.apply("rollback", it.data(256))
 
     def apply(self, mode, arg, *extra):
         self.excl_tab.setEnabled(False)
-        self.apply_status.setText("Czekam na hasło / restartuję silnik (do ~30 s)…")
+        self.apply_status.setText('Waiting for password / restarting engine (until ~30 s)...')
         p = self.admin_process()
         p.finished.connect(lambda code, _s, p=p: self.apply_done(code, bytes(p.readAllStandardError()).decode(errors="replace")))
         p.start("pkexec", ["--disable-internal-agent", "bash", "-c", APPLY, "_", mode, arg, *extra])
@@ -4200,20 +4169,20 @@ class Panel(QWidget):
         self.excl_tab.setEnabled(True)
         self.apply_status.setText("")
         if code == 0:
-            self.apply_status.setText("Zapisano i zrestartowano.")
+            self.apply_status.setText('Signed and rebooted.')
         elif code in (126, 127):
             self.apply_status.setText(admin_error(code, err))
         else:
-            QMessageBox.warning(self, "Zmiana nie powiodła się", err.strip() or f"kod {code}")
+            QMessageBox.warning(self, 'Change Failed', err.strip() or f'code {code}')
         self.refresh_all()
 
 
 def scan_request(argv):
     """--scan-home albo --scan ŚCIEŻKA…: żądanie skanu albo None."""
     if "--scan-home" in argv:
-        return {"label": "skan katalogu domowego", "roots": [str(Path.home())]}
+        return {"label": 'home directory scan', "roots": [str(Path.home())]}
     if "--scan" in argv:
-        return {"label": "skan z wiersza poleceń", "roots": [os.path.abspath(p) for p in argv[argv.index("--scan") + 1:]]}
+        return {"label": 'command line scan', "roots": [os.path.abspath(p) for p in argv[argv.index("--scan") + 1:]]}
     return None
 
 
@@ -4227,7 +4196,7 @@ def send_request(request, path=CONTROL):
     sock.waitForBytesWritten(1000)
     while not sock.canReadLine():
         if not sock.waitForReadyRead(5000):
-            return "Brak odpowiedzi panelu"
+            return 'No Panel Response'
     return bytes(sock.readLine()).decode(errors="replace").strip()
 
 
@@ -4254,7 +4223,7 @@ def serve_requests(panel, path=CONTROL):
                 try:
                     answer = panel.run_request(json.loads(bytes(conn.readLine())))
                 except ValueError:
-                    answer = "Błędne żądanie"
+                    answer = 'Invalid request'
                 conn.write(answer.encode() + b"\n")
                 conn.disconnectFromServer()
             conn.readyRead.connect(read)
@@ -4276,7 +4245,7 @@ if __name__ == "__main__":
     app = QApplication(sys.argv)
     # Bez tego Wayland dostaje app_id "python3": pasek zadań KDE nie łączy okna z plikiem .desktop.
     app.setDesktopFileName("clamav-panel")
-    app.setApplicationDisplayName("Panel bezpieczeństwa")
+    app.setApplicationDisplayName('Linux Defender Security Center')
     request = scan_request(sys.argv)
     background = request is None and "--background" in sys.argv
     if "--selftest" not in sys.argv:
@@ -4299,7 +4268,7 @@ if __name__ == "__main__":
     if "--selftest" in sys.argv:
         w.probe.wait()
         app.processEvents()
-        print("OK |", re.sub(r"<[^>]+>", " ", w.header.text())[:90], "| wykluczeń:", w.elist.count())
+        print("OK |", re.sub(r"<[^>]+>", " ", w.header.text())[:90], "| Exclusions:", w.elist.count())
         w.shutdown()
         sys.exit(0)
     sys.exit(app.exec())

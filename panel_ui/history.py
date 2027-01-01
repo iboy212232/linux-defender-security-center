@@ -24,14 +24,15 @@ from PyQt6.QtWidgets import (
 
 from experimental import ai_settings
 from .ai_logs import other_records, reference_keys, snapshot
+from .legacy import legacy_text, read_report
 from .widgets import TabPage, add_fields, fit_columns, make_dialog, plain_label
 
 
 def complete_clean_scan(report):
     incremental = report.get("incremental")
     if incremental is None:  # Raporty sprzed dodania flagi, także skany z harmonogramu.
-        incremental = report["label"].casefold().endswith("skan zmian")
-    return (report["status"] == "Zakończono" and not report["found"] and not report.get("false_positives") and not incremental
+        incremental = report["label"].casefold().endswith(('changes scan', 'skan zmian'))
+    return (report["status"] == 'Completed' and not report["found"] and not report.get("false_positives") and not incremental
             # Pliki pominięte jako niezmienione od czystego wyniku (cached) też są sprawdzone.
             and report["done"] + report.get("cached", 0) > 0 and report["done"] == report.get("total", report["done"])
             and not any(report.get(k) for k in ("limited", "denied", "omitted", "errors")))
@@ -237,8 +238,10 @@ class ScanHistory:
         if not self.path.exists():
             return []
         with self.connect() as db:
-            return db.execute("""SELECT id,started,label,status,done,found FROM scans
+            rows = db.execute("""SELECT id,started,label,status,done,found FROM scans
                                  ORDER BY id DESC LIMIT ? OFFSET ?""", (limit, offset)).fetchall()
+            return [(key, stamp, legacy_text(label), legacy_text(status), done, found)
+                    for key, stamp, label, status, done, found in rows]
 
     def summary(self, resolved=lambda report: False):
         """Najnowsza próba, ostatnia nieanulowana i najnowsze niewyjaśnione wykrycie."""
@@ -257,18 +260,18 @@ class ScanHistory:
                 return attempt, newest, unresolved_detection(reports, resolved)
             if not count:
                 return None, None, None
-            attempt = json.loads(db.execute("SELECT report FROM scans WHERE id=?", (last,)).fetchone()[0])
+            attempt = read_report(db.execute("SELECT report FROM scans WHERE id=?", (last,)).fetchone()[0])
             attempt["_id"] = last
             newest = attempt
-            if attempt["status"] == "Anulowano":
-                row = db.execute("SELECT report FROM scans WHERE status != 'Anulowano' "
+            if attempt["status"] == "Cancelled":
+                row = db.execute("SELECT report FROM scans WHERE status NOT IN ('Cancelled', 'Anulowano') "
                                  "ORDER BY id DESC LIMIT 1").fetchone()
-                newest = json.loads(row[0]) if row else None
+                newest = read_report(row[0]) if row else None
             # Późniejsze raporty mogą zawierać weryfikację wcześniejszych trafień.
             rows = db.execute("""SELECT id, report FROM scans
                                  WHERE id >= (SELECT min(id) FROM scans WHERE found > 0)
                                  ORDER BY id DESC""")
-            reports = list(after_reviews(dict(json.loads(row[1]), _id=row[0]) for row in rows))
+            reports = list(after_reviews(dict(read_report(row[1]), _id=row[0]) for row in rows))
             self._summary = attempt, newest, reports
             self._summary_key = key
             return attempt, newest, unresolved_detection(reports, resolved)
@@ -277,8 +280,8 @@ class ScanHistory:
         with self.connect() as db:
             row = db.execute("SELECT report FROM scans WHERE id=?", (key,)).fetchone()
         if not row:
-            raise ValueError("Tego raportu już nie ma.")
-        return json.loads(row[0])
+            raise ValueError('That report is gone.')
+        return read_report(row[0])
 
     def remove(self, key):
         with self.connect() as db:
@@ -286,10 +289,7 @@ class ScanHistory:
 
 
 def retry_summary(r):
-    return (f"Runda {r['round']} (limit {r['seconds'] // 60} min na plik) • czas {r['duration']:.1f} s "
-            f"• sprawdzono {r['processed']}/{r['total']} "
-            f"• OK {r['clean']} • zapisano {r['saved']} • kopie {r['copies']} "
-            f"• wykrycia {r['found']} • limity {r['limited']} • błędy {r['errors']}")
+    return (f"Round {r['round']} (limit {r['seconds'] // 60} min per file) • time {r['duration']:.1f} s • sprawdzono {r['processed']}/{r['total']} • OK {r['clean']} • saved {r['saved']} • copies {r['copies']} • detection {r['found']} • limits {r['limited']} • errors {r['errors']}")
 
 
 def performance_lines(data):
@@ -299,18 +299,16 @@ def performance_lines(data):
     hits = data.get("hash_hits", 0)
     count = cached + data["total"]
     lines = [
-        f"Zbieranie listy: {data['list_seconds']:.2f} s • Skanowanie: {data['scan_seconds']:.2f} s "
-        "(etapy mogą się nakładać)",
-        f"Trafienia w pamięci: {(cached + hits) / max(count, 1):.1%} listy "
-        f"(i-węzeł: {cached}, SHA-256: {hits})",
+        f"Collecting the list: {data['list_seconds']:.2f} s • Scanning: {data['scan_seconds']:.2f} s (stages may overlap)",
+        f'Memory hits: {(cached + hits) / max(count, 1):.1%} Lists (i-Node: {cached}, SHA-256: {hits})',
     ]
     lines.extend(retry_summary(r) for r in data.get("retries", []))
     if data.get("volatile_skipped"):
-        lines.append("Wykluczono cache przeglądarek i wybrane bazy LevelDB.")
+        lines.append('Caches of browsers and selected LevelDB bases were excluded.')
     if data.get("socket_used"):
         lines.extend([
-            f"Awarie gniazda z przejściem partii na clamdscan: {data['socket_failures']}",
-            f"Suma czasu zadań z przekroczonym limitem przez gniazdo: {data['limit_seconds']:.2f} s",
+            f"Nest failures with batch transition to clamdscan: {data['socket_failures']}",
+            f"Total time of tasks exceeding the slot limit: {data['limit_seconds']:.2f} s",
         ])
     return lines
 
@@ -332,36 +330,36 @@ def omission_lines(data):
 
 def report_text(data):
     lines = [
-        "Raport skanowania ClamAV",
+        'ClamAV scan report',
         f"{data['label']}  •  {data['status']}",
-        f"Rozpoczęto: {data['started']}    Zakończono: {data['ended']}",
-        f"Zakres: {', '.join(data['roots'])}",
-        f"Silnik: {data['engine']}    Profil: {data['profile'] or '—'}",
-        f"Wersja zgłoszona przez clamscan: {data['version'] or 'brak danych'}",
+        f"Started: {data['started']}    Completed: {data['ended']}",
+        f"Scope: {', '.join(data['roots'])}",
+        f"Engine: {data['engine']}    Profile: {data['profile'] or '—'}",
+        f"Clamscan version: {data['version'] or 'no data'}",
         "",
-        f"Postęp: {data['done']} / {data['total']} plików    Wykrycia: {data['found']}",
-        f"Błędy: {data['errors']}    Bez werdyktu: {data.get('limited', 0)}    Bez dostępu: {data['denied']}    Inne pominięcia: {data['omitted']}",
-        f"Czas aktywny: {data['seconds']:.2f} s    Rozmiar plików: {data['bytes']:,} B",
-        f"Średnia: {data['average']:.1f} plików/s    Maksimum: {data['peak']:.1f} plików/s",
+        f"Progress: {data['done']} / {data['total']} Detect files: {data['found']}",
+        f"Errors: {data['errors']}    No verdict: {data.get('limited', 0)}    No access: {data['denied']}    Other omissions: {data['omitted']}",
+        f"Active Time: {data['seconds']:.2f} s File size: {data['bytes']:,} B",
+        f"Mean: {data['average']:.1f} files/s    Maximum: {data['peak']:.1f} files/s",
         "", data["result"],
     ]
     lines.extend(performance_lines(data))
     if data.get("changed_details"):
-        lines.extend(["", "Pliki zmieniające się podczas skanowania", *data["changed_details"]])
+        lines.extend(["", 'Files that change when scanning', *data["changed_details"]])
     if data.get("retry_details"):
-        lines.extend(["", "Ponowna analiza • wyniki OK", *data["retry_details"]])
+        lines.extend(["", 'Re-analysis • OK results', *data["retry_details"]])
     if data.get("slowest"):
-        lines.extend(["", "Najwolniejsze pliki przez gniazdo", *slowest_lines(data)])
+        lines.extend(["", 'Slowest files through the socket', *slowest_lines(data)])
     if data["detections"]:
-        lines.extend(["", "Wykrycia", *data["detections"]])
+        lines.extend(["", 'Detections', *data["detections"]])
     if reviewed_lines(data):
-        lines.extend(["", "Zweryfikowane fałszywe alarmy", *reviewed_lines(data)])
+        lines.extend(["", 'Verified False Alarms', *reviewed_lines(data)])
     if reviewed_lines(data, True):
-        lines.extend(["", "Automatycznie zweryfikowane fałszywe alarmy AI", *reviewed_lines(data, True)])
+        lines.extend(["", 'Automatically verified false AI alarms', *reviewed_lines(data, True)])
     if data.get("omissions"):
-        lines.extend(["", "Inne pominięcia — ścieżki i przyczyny", *omission_lines(data)])
+        lines.extend(["", 'Other omissions of the path and causes', *omission_lines(data)])
     if data["messages"]:
-        lines.extend(["", "Komunikaty skanowania", *data["messages"]])
+        lines.extend(["", 'Scan messages', *data["messages"]])
     return "\n".join(lines) + "\n"
 
 
@@ -377,7 +375,7 @@ def export_report(path, data):
 
 def duration_text(seconds):
     s = int(seconds)
-    return f"{s // 3600} godz. {s % 3600 // 60} min" if s >= 3600 else f"{s // 60} min {s % 60} s"
+    return f'{s // 3600} hour {s % 3600 // 60} min' if s >= 3600 else f"{s // 60} min {s % 60} s"
 
 
 class HistoryPage(TabPage):
@@ -394,15 +392,15 @@ class HistoryPage(TabPage):
         self.caption.setObjectName("section")
         self.caption.setWordWrap(True)
         top.addWidget(self.caption, 1)
-        self.newer = QPushButton("← Nowsze")
-        self.older = QPushButton("Starsze →")
+        self.newer = QPushButton('← Newer')
+        self.older = QPushButton('Older →')
         self.newer.clicked.connect(lambda: self.refresh(self.offset - self.PAGE_SIZE))
         self.older.clicked.connect(lambda: self.refresh(self.offset + self.PAGE_SIZE))
         top.addWidget(self.newer)
         top.addWidget(self.older)
         layout.addLayout(top)
         self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["Nr i data", "Rodzaj skanu", "Wynik", "Pliki", "Wykrycia"])
+        self.table.setHorizontalHeaderLabels(["Nr i data", 'Type of scan', 'Result', 'Files', 'Detections'])
         self.table.verticalHeader().hide()
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
@@ -411,12 +409,12 @@ class HistoryPage(TabPage):
         self.table.cellDoubleClicked.connect(lambda *_: self.preview())
         layout.addWidget(self.table)
         actions = QHBoxLayout()
-        self.open_btn = QPushButton("Zobacz raport")
+        self.open_btn = QPushButton('See report')
         self.open_btn.setObjectName("primary")
         self.open_btn.clicked.connect(self.preview)
         self.export_btn = QPushButton("Eksportuj…")
         self.export_btn.clicked.connect(self.export)
-        self.remove_btn = QPushButton("Usuń wpis")
+        self.remove_btn = QPushButton('Delete Entry')
         self.remove_btn.setObjectName("danger")
         self.remove_btn.clicked.connect(self.remove)
         actions.addWidget(self.open_btn)
@@ -435,11 +433,11 @@ class HistoryPage(TabPage):
             rows = self.store.page(self.offset, self.PAGE_SIZE + 1)
             if not rows and self.offset:
                 return self.refresh()
-            title = (f"Historia skanów  •  {self.offset + 1}–{self.offset + min(len(rows), self.PAGE_SIZE)}"
-                     if rows else "Tutaj pojawią się raporty po zakończeniu skanów.")
+            title = (f'Scan history •  {self.offset + 1}–{self.offset + min(len(rows), self.PAGE_SIZE)}'
+                     if rows else 'This is where the reports will appear after the scans have been completed.')
         except (sqlite3.Error, OSError) as exc:
             rows = []
-            title = f"Nie można odczytać historii. {exc}"
+            title = f"You can't read the story. {exc}"
         self.caption.setText(title)
         self.newer.setEnabled(self.offset > 0)
         self.older.setEnabled(len(rows) > self.PAGE_SIZE)
@@ -462,26 +460,26 @@ class HistoryPage(TabPage):
         try:
             return self.store.get(self.selected_id())
         except (sqlite3.Error, OSError, ValueError) as exc:
-            QMessageBox.warning(self, "Historia", str(exc))
+            QMessageBox.warning(self, 'History', str(exc))
 
     def preview(self):
         report = self.selected_report()
         if not report:
             return
         number = lambda n: f"{n:,}".replace(",", " ")
-        dialog, body, footer = make_dialog(self, "Raport skanowania", 820)
+        dialog, body, footer = make_dialog(self, 'Scan report', 820)
         head = QHBoxLayout()
         title = plain_label(report["label"])
         title.setStyleSheet("font-size: 16px; font-weight: bold")
         status = report["status"]
         head.addWidget(title, 1)
-        head.addWidget(plain_label(status, "badge" if report["found"] or status == "Błąd" else
-                                   "badgeOk" if status == "Zakończono" else "badgeWarn"), 0, Qt.AlignmentFlag.AlignVCenter)
+        head.addWidget(plain_label(status, "badge" if report["found"] or status == 'Error' else
+                                   "badgeOk" if status == 'Completed' else "badgeWarn"), 0, Qt.AlignmentFlag.AlignVCenter)
         body.addLayout(head)
         stats = QHBoxLayout()
         for caption, value in (("Sprawdzono", f"{number(report['done'])} / {number(report['total'])}"),
-                               ("Wykrycia", report["found"]), ("Bez dostępu", report["denied"]),
-                               ("Czas", duration_text(report["seconds"]))):
+                               ('Detections', report["found"]), ('No access', report["denied"]),
+                               ('Time', duration_text(report["seconds"]))):
             box = QWidget()
             box.setObjectName("statBox")
             box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
@@ -491,25 +489,25 @@ class HistoryPage(TabPage):
             cell.addWidget(plain_label(value, "statValue"))
             stats.addWidget(box, 1)
         body.addLayout(stats)
-        add_fields(body, [("Rozpoczęto", report["started"].replace("T", " ")[:16]),
-                          ("Zakończono", report["ended"].replace("T", " ")[:16]),
-                          ("Zakres", ", ".join(report["roots"])),
-                          ("Silnik", report["engine"] + (f" · profil {report['profile']}" if report["profile"] else "")),
-                          ("Wersja", report["version"] or "brak danych"),
-                          ("Bez werdyktu", report.get("limited", 0)), ("Błędy", report["errors"]),
-                          ("Inne pominięcia", report["omitted"]),
-                          ("Średnio / maks.", f"{report['average']:.1f} / {report['peak']:.1f} plików/s")], 3)
+        add_fields(body, [('Started', report["started"].replace("T", " ")[:16]),
+                          ('Completed', report["ended"].replace("T", " ")[:16]),
+                          ('Scope', ", ".join(report["roots"])),
+                          ('Engine', report["engine"] + (f" · profile {report['profile']}" if report["profile"] else "")),
+                          ('Version', report["version"] or 'no data available'),
+                          ('No verdict', report.get("limited", 0)), ('Errors', report["errors"]),
+                          ('Other omissions', report["omitted"]),
+                          ('Average/max.', f"{report['average']:.1f} / {report['peak']:.1f} files/s")], 3)
         body.addWidget(plain_label(report["result"], "hint"))
         for line in performance_lines(report):
             body.addWidget(plain_label(line, "hint"))
-        for heading, lines, folded in (("Wykrycia", report["detections"], False),
-                                       ("Zweryfikowane fałszywe alarmy", reviewed_lines(report), True),
-                                       ("Automatycznie zweryfikowane fałszywe alarmy AI", reviewed_lines(report, True), True),
-                                       ("Pliki zmieniające się podczas skanowania", report.get("changed_details", []), True),
-                                       ("Ponowna analiza • wyniki OK", report.get("retry_details", []), True),
-                                       ("Najwolniejsze pliki przez gniazdo", slowest_lines(report), True),
-                                       ("Inne pominięcia — ścieżki i przyczyny", omission_lines(report), True),
-                                       ("Komunikaty skanowania", report["messages"], True)):
+        for heading, lines, folded in (('Detections', report["detections"], False),
+                                       ('Verified False Alarms', reviewed_lines(report), True),
+                                       ('Automatically verified false AI alarms', reviewed_lines(report, True), True),
+                                       ('Files that change when scanning', report.get("changed_details", []), True),
+                                       ('Re-analysis • OK results', report.get("retry_details", []), True),
+                                       ('Slowest files through the socket', slowest_lines(report), True),
+                                       ('Other omissions of the path and causes', omission_lines(report), True),
+                                       ('Scan messages', report["messages"], True)):
             if not lines:
                 continue
             text = QPlainTextEdit(readOnly=True)
@@ -525,7 +523,7 @@ class HistoryPage(TabPage):
             body.addWidget(text)
         export = QPushButton("Eksportuj…")
         export.clicked.connect(self.export)
-        close = QPushButton("Zamknij")
+        close = QPushButton('Close')
         close.setObjectName("primary")
         close.clicked.connect(dialog.accept)
         footer.addWidget(export)
@@ -538,27 +536,27 @@ class HistoryPage(TabPage):
         report = self.selected_report()
         if not report:
             return
-        name, kind = QFileDialog.getSaveFileName(self, "Zapisz raport", f"skan-{self.selected_id()}",
-                                                 "Tekst (*.txt);;JSON (*.json)")
+        name, kind = QFileDialog.getSaveFileName(self, 'Save Report', f'scan-{self.selected_id()}',
+                                                 'Text (*.txt);;JSON (*.json)')
         if not name:
             return
         path = Path(name)
         if path.suffix.lower() not in (".txt", ".json"):
             path = Path(name + (".json" if "json" in kind else ".txt"))
-            if path.exists() and QMessageBox.question(self, "Zastąpić plik?", str(path)) != QMessageBox.StandardButton.Yes:
+            if path.exists() and QMessageBox.question(self, 'Replace the file?', str(path)) != QMessageBox.StandardButton.Yes:
                 return
         try:
             export_report(path, report)
         except OSError as exc:
-            QMessageBox.warning(self, "Eksport raportu", str(exc))
+            QMessageBox.warning(self, 'Export report', str(exc))
 
     def remove(self):
         key = self.selected_id()
-        if key is None or QMessageBox.question(self, "Usunąć wpis?", "Usunąć wybrany raport z historii?",
+        if key is None or QMessageBox.question(self, 'Delete the entry?', 'Delete the selected history report?',
                                                defaultButton=QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
         try:
             self.store.remove(key)
             self.refresh(self.offset)
         except (sqlite3.Error, OSError) as exc:
-            QMessageBox.warning(self, "Historia", str(exc))
+            QMessageBox.warning(self, 'History', str(exc))

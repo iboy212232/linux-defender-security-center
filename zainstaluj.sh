@@ -66,7 +66,7 @@ detect_manager() {
         esac
         return 0
     done
-    echo "Nie rozpoznano dystrybucji. Automatyczna instalacja pakietów jest wyłączona." >&2
+    echo "Distribution not recognized. Automatic package installation is disabled." >&2
 }
 
 # Jedno narzędzie może wymagać kilku pakietów. Nazwy pochodzą tylko z tej tabeli.
@@ -126,13 +126,13 @@ offer_packages() {
     for cmd in "$@"; do
         read -r -a names <<< "$(package_for "$cmd")"
         if (( ! ${#names[@]} )); then
-            echo "Sprawdź ręcznie dostępność narzędzia $cmd." >&2
+            echo "Check availability of $cmd manually." >&2
         fi
         for pkg in "${names[@]}"; do
             [[ " ${packages[*]} " != *" $pkg "* ]] || continue
             if [[ $manager == apt-get && $group == opcjonalne ]] && command -v apt-cache >/dev/null; then
                 if ! LC_ALL=C apt-cache policy "$pkg" 2>/dev/null | grep -E 'Candidate: [0-9]' >/dev/null; then
-                    echo "Pomijam $pkg. Brak wersji do instalacji w lokalnym indeksie APT." >&2
+                    echo "Skipping $pkg. No installable version in the local APT index." >&2
                     continue
                 fi
             fi
@@ -140,20 +140,20 @@ offer_packages() {
         done
     done
     (( ${#packages[@]} )) || return 1
-    echo "Pakiety $group ($manager): ${packages[*]}" >&2
+    echo "Packages $group ($manager): ${packages[*]}" >&2
     for cmd in "$manager" sudo; do
         if ! command -v "$cmd" >/dev/null; then
-            echo "Brak $cmd. Zainstaluj wskazane pakiety ręcznie." >&2
+            echo "Missing $cmd. Install the listed packages manually." >&2
             return 1
         fi
     done
-    printf 'Zainstalować je wraz z zależnościami przez sudo %s? [t/N] ' "$manager" >&2
+    printf 'Install these packages and their dependencies using sudo %s? [y/N] ' "$manager" >&2
     if ! IFS= read -r answer; then echo >&2; return 1; fi
     case "${answer,,}" in
         t|tak|y|yes) ;;
-        *) echo "Pominięto instalację pakietów." >&2; return 1 ;;
+        *) echo "Package installation skipped." >&2; return 1 ;;
     esac
-    sudo "${install_cmd[@]}" "${packages[@]}" || die "$manager nie zakończył instalacji. Sprawdź komunikat i ponów ./zainstaluj.sh check"
+    sudo "${install_cmd[@]}" "${packages[@]}" || die "$manager did not complete installation. Check the message and rerun ./zainstaluj.sh check"
     hash -r
 }
 
@@ -209,28 +209,28 @@ check_dependencies() {
     local mode=${1:-check} required_tools=() optional_tools=()
     detect_dependencies required_tools optional_tools
     if (( ${#required_tools[@]} )); then
-        echo "Brak wymaganych zależności (Python minimum 3.10): ${required_tools[*]}" >&2
+        echo "Missing required dependencies (Python 3.10 or later): ${required_tools[*]}" >&2
         if [[ $mode != check ]] && offer_packages wymagane "${required_tools[@]}"; then
             detect_dependencies required_tools optional_tools
         fi
     fi
     if (( ${#optional_tools[@]} )); then
-        echo "Brak narzędzi opcjonalnych (część funkcji niedostępna): ${optional_tools[*]}" >&2
+        echo "Missing optional tools (some features unavailable): ${optional_tools[*]}" >&2
         if [[ $mode == install-deps ]] && (( ${#required_tools[@]} == 0 )); then
             if offer_packages opcjonalne "${optional_tools[@]}"; then
                 detect_dependencies required_tools optional_tools
                 if (( ${#optional_tools[@]} )); then
-                    echo "Nadal brakuje narzędzi opcjonalnych: ${optional_tools[*]}" >&2
+                    echo "Optional tools still missing: ${optional_tools[*]}" >&2
                 fi
             fi
         else
-            echo "Opcjonalne pakiety możesz doinstalować poleceniem ./zainstaluj.sh install-deps" >&2
+            echo "Install optional packages with ./zainstaluj.sh install-deps" >&2
         fi
     fi
     if (( ${#required_tools[@]} )); then
-        die "brak wymaganych zależności: ${required_tools[*]}. Sprawdź PATH i wersję Pythona lub uruchom ./zainstaluj.sh install-deps"
+        die "missing required dependencies: ${required_tools[*]}. Check PATH and the Python version or run ./zainstaluj.sh install-deps"
     fi
-    echo "Wymagane zależności są dostępne."
+    echo "Required dependencies are available."
 }
 
 # Nazwa wersji zawiera skrót listy plików. Nie podążamy za dowiązaniami katalogów.
@@ -260,7 +260,7 @@ remove_version() {
     done < "$dir/MANIFEST"
     rm -f -- "$dir/MANIFEST"
     rmdir -- "$dir/panel_ui" "$dir/experimental" "$dir" 2>/dev/null || :
-    if [[ -d $dir ]]; then echo "Zachowano dodatkowe pliki w $dir" >&2; fi
+    if [[ -d $dir ]]; then echo "Extra files retained in $dir" >&2; fi
 }
 
 prune() {
@@ -290,10 +290,10 @@ launchers() {
 
 install() {
     [[ -f $SRC/clamav-panel && -f $SRC/experimental/runner.py && -f $SRC/experimental/ai_settings.py ]] ||
-        die "brak plików panelu w $SRC"
+        die "panel files missing from $SRC"
     check_dependencies install
     (cd "$SRC" && python3 -B -c 'import runpy; runpy.run_path("clamav-panel"); from experimental import runner, engine, home') ||
-        die "nie można załadować plików panelu i monitora"
+        die "could not load panel and monitor files"
     mkdir -p "$LIB" "$(dirname "$BIN")" "$(dirname "$APP")"
     local tmp version="" hash current dir file
     tmp=$(mktemp -d "$LIB/.new-XXXXXX")
@@ -330,47 +330,47 @@ install() {
     fi
     launchers
     prune
-    if [[ $current == "$version" ]]; then echo "Wersja $version jest już bieżąca. Odświeżono skróty."
-    else echo "Zainstalowano $version"; fi
+    if [[ $current == "$version" ]]; then echo "Version $version is already current. Launchers refreshed."
+    else echo "Installed $version"; fi
 }
 
 rollback() {
-    [ -L "$LIB/previous" ] || die "brak poprzedniej wersji"
+    [ -L "$LIB/previous" ] || die "no previous version"
     local cur prev
     cur=$(readlink "$LIB/current")
     prev=$(readlink "$LIB/previous")
-    valid_version "$prev" || die "poprzednia wersja nie przeszła kontroli"
+    valid_version "$prev" || die "previous version failed validation"
     switch "$prev" current
     switch "$cur" previous
     mkdir -p "$(dirname "$BIN")" "$(dirname "$APP")"
     launchers
-    echo "Przywrócono $prev (poprzednia: $cur). Działający monitor korzysta z wersji, w której go uruchomiono."
+    echo "Restored $prev (previous: $cur). The running monitor continues using the version it started with."
 }
 
 status() {
-    [ -L "$LIB/current" ] || die "panel nie jest zainstalowany"
+    [ -L "$LIB/current" ] || die "panel is not installed"
     echo "current: $(readlink "$LIB/current")"
-    echo "previous: $(readlink "$LIB/previous" 2>/dev/null || echo brak)"
-    valid_version "$(readlink "$LIB/current")" || die "uszkodzona wersja, ponów instalację lub wycofaj"
-    [[ -x $BIN && -f $APP ]] || die "brak skrótów, ponów instalację"
-    echo "sumy kontrolne: zgodne"
+    echo "previous: $(readlink "$LIB/previous" 2>/dev/null || echo none)"
+    valid_version "$(readlink "$LIB/current")" || die "damaged version, reinstall or roll back"
+    [[ -x $BIN && -f $APP ]] || die "launchers missing, reinstall"
+    echo "checksums: valid"
     if [ -f "$PENDING" ]; then
-        echo "autostart: oczekuje na przeładowanie systemd ($(cat "$PENDING")), ponów: ./zainstaluj.sh autostart $(cat "$PENDING")"
+        echo "autostart: waiting for systemd reload ($(cat "$PENDING")), retry: ./zainstaluj.sh autostart $(cat "$PENDING")"
     fi
     if [ -f "$UNIT_FILE" ] && [ -L "$UNIT_LINK" ] && [ "$UNIT_LINK" -ef "$UNIT_FILE" ]; then
         echo "autostart: enabled"
     elif [ -e "$UNIT_LINK" ] || [ -L "$UNIT_LINK" ]; then
-        echo "autostart: błędne dowiązanie $UNIT_LINK"
+        echo "autostart: invalid link $UNIT_LINK"
     elif [ -f "$UNIT_FILE" ]; then
         echo "autostart: disabled"
     else
-        echo "autostart: brak"
+        echo "autostart: not configured"
     fi
 }
 
 reload() {  # zmiana na dysku obowiązuje dopiero po potwierdzeniu przez systemd
     "$SYSTEMCTL" --user daemon-reload ||
-        die "zapisano na dysku, ale systemd nie potwierdził przeładowania (daemon-reload). Ponów: ./zainstaluj.sh autostart $1"
+        die "saved to disk, but systemd did not confirm daemon-reload. Retry: ./zainstaluj.sh autostart $1"
     rm -f -- "$PENDING"
 }
 
@@ -380,24 +380,24 @@ autostart() {
     if [ -e "$UNIT_LINK" ] || [ -L "$UNIT_LINK" ]; then
         case "$(readlink "$UNIT_LINK" || true)" in
             "../$UNIT"|"$UNIT_FILE") ;;
-            *) die "konflikt autostartu, pozostawiam bez zmian: $UNIT_LINK" ;;
+            *) die "autostart conflict, leaving unchanged: $UNIT_LINK" ;;
         esac
     fi
     case "${1:-}" in
     on)
         local unit_workdir='%h/.local/lib/clamav-panel/current'
         if [[ -f $SRC/.system-package ]]; then
-            [[ $SRC == /usr/lib/clamav-panel ]] || die "nieprawidłowa ścieżka pakietu"
+            [[ $SRC == /usr/lib/clamav-panel ]] || die "invalid package path"
             unit_workdir=$SRC
         else
-            [ -L "$LIB/current" ] || die "najpierw ./zainstaluj.sh install"
+            [ -L "$LIB/current" ] || die "run ./zainstaluj.sh install first"
         fi
         mkdir -p "$(dirname "$UNIT_LINK")" "$(dirname "$PENDING")"
         echo on > "$PENDING"
         # Te same limity co uruchomienie z panelu. Bez --quarantine: kwarantanna wyłączona.
         cat > "$UNIT_FILE.new" <<EOF
 [Unit]
-Description=Monitor zapisów ClamAV w /home (panel bezpieczeństwa)
+Description=ClamAV write monitor for /home (Linux Defender Security Center)
 
 [Service]
 WorkingDirectory=$unit_workdir
@@ -417,9 +417,9 @@ EOF
         fi
         reload on
         if [ "$("$SYSTEMCTL" --user show -p Transient --value "$UNIT" 2>/dev/null)" = yes ]; then
-            echo "Monitor uruchomiony z panelu nadal działa. Autostart obowiązuje od następnego logowania."
+            echo "The monitor started from the panel is still running. Autostart applies at the next login."
         fi
-        echo "Autostart monitora włączony (bez kwarantanny)." ;;
+        echo "Monitor autostart enabled (without quarantine)." ;;
     off)
         if [ -f "$UNIT_FILE" ] || [ -L "$UNIT_LINK" ] || [ -f "$PENDING" ]; then
             mkdir -p "$(dirname "$PENDING")"
@@ -428,8 +428,8 @@ EOF
             rm -f -- "$UNIT_FILE"
             reload off
         fi
-        echo "Autostart monitora wyłączony. Działający monitor nie został zatrzymany." ;;
-    *) die "użycie: autostart on|off" ;;
+        echo "Monitor autostart disabled. The running monitor was not stopped." ;;
+    *) die "usage: autostart on|off" ;;
     esac
 }
 
@@ -438,16 +438,16 @@ uninstall() {
     local background="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/clamav-panel-background.desktop"
     state=$("$SYSTEMCTL" --user show -p ActiveState --value "$UNIT" 2>/dev/null || :)
     case "$state" in
-        active|activating|deactivating|reloading) die "zatrzymaj monitor użytkownika w panelu i ponów odinstalowanie" ;;
+        active|activating|deactivating|reloading) die "stop the user monitor in the panel and retry uninstalling" ;;
     esac
     for dir in "$LIB"/*; do
         managed "$dir" || continue
-        if in_use "$dir"; then die "wersja w użyciu: $dir. Zamknij panel i monitor, przejdź do katalogu projektu i ponów."; fi
+        if in_use "$dir"; then die "version in use: $dir. Close the panel and monitor, return to the project directory and retry."; fi
     done
     if [[ -e $UNIT_FILE || -L $UNIT_FILE ]]; then
         [[ -f $UNIT_FILE && ! -L $UNIT_FILE ]] &&
             grep -Fxq "ExecStart=/usr/bin/python3 -B -m experimental.runner --bind $UNIT" "$UNIT_FILE" ||
-            die "nierozpoznany plik usługi: $UNIT_FILE"
+            die "unrecognized service file: $UNIT_FILE"
     fi
     autostart off
     if [[ -f $background && ! -L $background ]] &&
@@ -464,15 +464,15 @@ uninstall() {
     prune
     rmdir "$LIB" 2>/dev/null || :
     if [[ -e $LIB || -e $BIN || -e $APP || -e $background ]]; then
-        echo "Pozostawiono dodatkowe lub nierozpoznane pliki. Sprawdź $LIB, $BIN, $APP i $background." >&2
+        echo "Extra or unrecognized files remain. Check $LIB, $BIN, $APP and $background." >&2
     fi
-    echo "Odinstalowano panel. Zachowano historię, ustawienia i kwarantannę. Usługi systemowe pozostały bez zmian."
+    echo "Panel uninstalled. History, settings and quarantine were preserved. System services were unchanged."
 }
 
-[[ $HOME == /* && $HOME != / ]] || die "nieprawidłowy katalog domowy"
-[[ ! -L $LIB ]] || die "katalog wersji jest dowiązaniem: $LIB"
+[[ $HOME == /* && $HOME != / ]] || die "invalid home directory"
+[[ ! -L $LIB ]] || die "version directory is a symbolic link: $LIB"
 if [[ -f $SRC/.system-package && ${1:-install} != autostart ]]; then
-    die "Pakiet systemowy jest zarządzany przez menedżer pakietów. Dostępne: autostart on|off"
+    die "The system package is managed by the package manager. Available: autostart on|off"
 fi
 case "${1:-install}" in
     check|install-deps) check_dependencies "$1" ;;
@@ -481,6 +481,6 @@ case "${1:-install}" in
     status) status ;;
     uninstall) uninstall ;;
     autostart) autostart "${2:-}" ;;
-    -h|--help|help) echo "Użycie: ./zainstaluj.sh [check|install-deps|install|status|rollback|autostart on|off|uninstall]" ;;
-    *) die "nieznane polecenie: $1" ;;
+    -h|--help|help) echo "Usage: ./zainstaluj.sh [check|install-deps|install|status|rollback|autostart on|off|uninstall]" ;;
+    *) die "unknown command: $1" ;;
 esac

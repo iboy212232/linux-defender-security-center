@@ -80,9 +80,9 @@ SelfCheck 0
                     if proc.poll() is not None:
                         log.seek(0)
                         detail = log.read().decode(errors="replace").strip()[-300:]
-                        raise OSError(f"Nie uruchomiono dodatkowego clamd. {detail}")
+                        raise OSError(f'An additional clamp has not been activated. {detail}')
                     if time.monotonic() > deadline:
-                        raise TimeoutError("Przekroczono czas startu dodatkowego clamd")
+                        raise TimeoutError('The extra clamp time has been exceeded')
                     try:
                         with socket.socket(socket.AF_UNIX) as sock:
                             sock.settimeout(1)
@@ -109,10 +109,10 @@ def fingerprint(target, stop):
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or not matches(info, target.expected):
-            raise FileChanged("Plik zmienił się przed ponowną analizą")
+            raise FileChanged('File changed before re-analysis')
         digest = digest_fd(fd, info.st_size, stop)
         if not digest or not matches(os.fstat(fd), target.expected):
-            raise FileChanged("Plik zmienił się podczas obliczania SHA-256")
+            raise FileChanged('File changed when calculating SHA-256')
         return digest
     finally:
         os.close(fd)
@@ -123,11 +123,11 @@ def verify(target, address, stop, seconds):
     st = os.lstat(target.path)
     expected = target.expected or scan_identity(st)
     if not stat.S_ISREG(st.st_mode) or not matches(st, expected):
-        raise FileChanged("Plik zmienił się przed ponowną analizą")
+        raise FileChanged('File changed before re-analysis')
     verified = []
     result, = direct_scan(address, [target.path], stop, [expected], verified, retry_seconds=seconds)
     if result is None and (verified != [0] or not matches(os.lstat(target.path), expected)):
-        raise FileChanged("Nie potwierdzono tożsamości pliku po analizie")
+        raise FileChanged('Unconfirmed file identity after analysis')
     return result
 
 
@@ -137,7 +137,7 @@ def save_verified(cache, target):
     with closing(clean_cache(cache)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         if not matches(os.lstat(target.path), target.expected):
-            raise FileChanged("Plik zmienił się przed zapisem")
+            raise FileChanged('File changed before saving')
         db.execute("DELETE FROM limits WHERE dev=? AND ino=?", target.expected[:2])
         db.execute("INSERT OR REPLACE INTO clean VALUES (?, ?, ?, ?, ?, ?)", (*target.expected, time.time()))
 
@@ -175,7 +175,7 @@ class ChangedWorker(QThread):
                     expected = scan_identity(st)
                     verdict = verify(Target(0, path, expected), self.address, self.stop, 120)
                     if verdict is None and not matches(os.lstat(path), expected):
-                        verdict = FileChanged("Plik zmienił się po ponowieniu")
+                        verdict = FileChanged('File changed after rerun')
                 except (OSError, ValueError) as exc:
                     verdict = exc
                 except Exception as exc:
@@ -196,7 +196,7 @@ class RetryWorker(QThread):
         self.targets, self.settings, self.stop = targets, settings, stop
         self.cache, self.limit, self.previous = cache, limit, previous
         self.results = deque()
-        self.stage = "Ładowanie sygnatur"
+        self.stage = 'Charging signatures'
         self.active = ()
         self.pid = None
         self.failure = None
@@ -254,14 +254,14 @@ class RetryWorker(QThread):
                 return
             with engine(self.settings, self.stop) as (address, proc):
                 self.pid = proc.pid
-                self.stage = "Porównywanie kopii"
+                self.stage = 'Comparison of copies'
                 todo = deque(self.groups().items())
-                self.stage = "Analiza"
+                self.stage = 'Analysis'
                 jobs = {}
                 with ThreadPoolExecutor(max_workers=self.settings.workers) as pool:
                     while (todo or jobs) and not self.stop.is_set():
                         if proc.poll() is not None:
-                            raise OSError("Dodatkowy clamd zakończył pracę")
+                            raise OSError('Additional clamd finished work')
                         while todo and not self.stop.is_set() and len(jobs) < min(self.limit, self.settings.workers):
                             key, group = todo.popleft()
                             jobs[pool.submit(self.scan_group, address, key, group)] = group[0].path
@@ -273,7 +273,7 @@ class RetryWorker(QThread):
                         for job in done:
                             del jobs[job]
                             job.result()
-                self.stage = "Zamykanie silnika"
+                self.stage = 'Engine closure'
         except Exception as exc:
             self.failure = str(exc)
         finally:

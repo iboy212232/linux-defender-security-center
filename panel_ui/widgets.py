@@ -23,7 +23,7 @@ class SpeedChart(QWidget):
     def __init__(self):
         super().__init__()
         self.points = ()
-        self.setAccessibleName("Prędkość skanowania z ostatnich 60 sekund")
+        self.setAccessibleName('Scan speed from the last 60 seconds')
         self.setFixedHeight(52)
 
     def paintEvent(self, event):
