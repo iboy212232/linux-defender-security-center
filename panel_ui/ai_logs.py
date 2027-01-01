@@ -65,6 +65,29 @@ def unique_fields(pairs):
     return fields
 
 
+def valid_message(payload):
+    if payload.get("role") not in ("user", "assistant", "developer", "system"):
+        return False
+    content = payload.get("content")
+    if isinstance(content, str):
+        return bool(content.strip())
+    if not isinstance(content, list) or not content:
+        return False
+    for part in content:
+        if not isinstance(part, dict):
+            return False
+        kind = part.get("type")
+        if kind in ("input_text", "output_text", "text"):
+            value = part.get("text")
+        elif kind == "input_image":
+            value = part.get("image_url")
+        else:
+            return False
+        if not isinstance(value, str) or not value.strip():
+            return False
+    return True
+
+
 def session_records(path, data):
     """Czytaj do końca, aby sprawdzić również obecność wiadomości rozmowy."""
     from experimental.detections import CLAUDE, SESSION
@@ -116,8 +139,14 @@ def session_records(path, data):
                     if (payload.get("source") != {"subagent": {"other": "guardian"}}
                             or not isinstance(parent, str) or str(UUID(parent)) != parent):
                         raise ValueError("Niezgodny identyfikator sesji Codex")
-            conversation |= (kind == "response_item" and payload.get("type") == "message"
-                             and payload.get("role") in ("user", "assistant"))
+            # A guardian's session_id refers to the parent declared in its header.
+            for part in (row, payload):
+                if part.get("session_id", parent) != parent or part.get("sessionId", parent) != parent:
+                    raise ValueError("Inconsistent Codex session ID")
+            if kind == "response_item" and payload.get("type") == "message":
+                if not valid_message(payload):
+                    raise ValueError("Invalid Codex message")
+                conversation |= payload["role"] in ("user", "assistant")
         else:
             if row.get("sessionId", session) != session:
                 raise ValueError("Nieprawidłowy dziennik AI")

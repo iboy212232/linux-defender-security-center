@@ -143,3 +143,33 @@ def test_review_requires_opt_in_and_matching_session(tmp_path):
         ai_settings.set_enabled(True)
         path.write_bytes(log(row, dict(row, sessionId=PARENT)))
         assert store.reviewed_log(hit, {}) is None
+
+
+def test_codex_appends_require_valid_messages_and_matching_ids(tmp_path):
+    import hashlib
+    from panel_ui.history import ScanHistory
+
+    path = tmp_path / f"rollout-{SESSION}.jsonl"
+    hit = f"{path}: {detections.SIGNATURE}"
+    header = dict(type="session_meta", payload=dict(id=SESSION))
+    msg = dict(type="message", role="user", content="hello")
+    original = log(header, dict(type="response_item", payload=msg))
+    store = ScanHistory(tmp_path / "history.sqlite3")
+    with store.connect() as db:
+        db.execute("INSERT INTO reviewed_logs VALUES (?,?)", (hit, hashlib.sha256(original).hexdigest()))
+    with patch.object(detections, "SESSION", tmp_path), patch("experimental.ai_settings.enabled", return_value=True):
+        path.write_bytes(original)
+        assert store.reviewed_log(hit, {})[-1] == "manual"
+        changed = original.replace(b'"type":"session_meta"', b'"ordinal":1,"type":"session_meta"')
+        for prefix in (original, changed):
+            for bad in (dict(type="message"), dict(msg, session_id=PARENT), dict(msg, sessionId=PARENT),
+                        dict(msg, role=None), dict(msg, content=" "), dict(msg, content=[]),
+                        dict(msg, content=[{"type": "input_text"}]), dict(msg, content=[{}])):
+                path.write_bytes(prefix + log(dict(type="response_item", payload=bad)))
+                assert store.reviewed_log(hit, {}) is None
+            path.write_bytes(prefix + log(dict(type="response_item", session_id=PARENT, payload=msg)))
+            assert store.reviewed_log(hit, {}) is None
+            parts = [dict(type="input_text", text="test"), dict(type="input_image", image_url="test")]
+            extra = log(dict(type="response_item", payload=dict(msg, session_id=SESSION, content=parts)))
+            path.write_bytes(prefix + extra)
+            assert store.reviewed_log(hit, {})[1].endswith(extra)
