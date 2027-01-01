@@ -1,4 +1,5 @@
 """Porównanie cytatów z ręcznie zweryfikowanymi dziennikami. Bez zmiany reguł ClamAV."""
+from datetime import datetime
 import hashlib
 from io import BytesIO
 import json
@@ -9,11 +10,15 @@ import stat
 from uuid import UUID
 
 
+MAX_LOG = 24 * 1024**2
+MAX_RECORD = 2 * 1024**2
+
+
 def snapshot(path):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         before = os.fstat(fd)
-        if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= 16 * 1024**2:
+        if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= MAX_LOG:
             return None
         data = stream.read(before.st_size + 1)
         after = os.stat(path, follow_symlinks=False)
@@ -53,45 +58,116 @@ def reference_keys(rows):
     return keys
 
 
-def other_records(path, data, known):
-    """Oddziel całe rekordy ze znanymi cytatami. Oryginał zawsze przechodzi pełny skan."""
-    from experimental.detections import CHAT, CLAUDE, EXTENSIONS, SESSION
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Powtórzony klucz w dzienniku AI")
+    return fields
+
+
+def session_records(path, data):
+    """Czytaj do końca, aby sprawdzić również obecność wiadomości rozmowy."""
+    from experimental.detections import CLAUDE, SESSION
     path = Path(path)
     if path.resolve() != path or not data.endswith(b"\n"):
-        return None
+        raise ValueError("Nieprawidłowy dziennik AI")
     codex = path.is_relative_to(SESSION)
     if not codex and not path.is_relative_to(CLAUDE):
-        return None
-    session = path.stem[-36:] if codex else path.stem
+        raise ValueError("Nieprawidłowy dziennik AI")
+    agent = None
+    if not codex and path.parent.name == "subagents":
+        match = re.fullmatch(r"agent-([0-9a-f]+)", path.stem)
+        if not match or path.parent.parent.parent.parent != CLAUDE:
+            raise ValueError("Nieprawidłowa ścieżka podagenta Claude")
+        agent = match[1]
+        session = path.parent.parent.name
+    else:
+        session = path.stem[-36:] if codex else path.stem
     if str(UUID(session)) != session:
-        return None
-    remainder = bytearray()
-    quoted = conversation = False
+        raise ValueError("Nieprawidłowy dziennik AI")
+    conversation = False
     for index, record in enumerate(BytesIO(data)):
-        if len(record) > 1024**2:
-            return None
-        row = json.loads(record.decode("utf-8"))
+        if len(record) > MAX_RECORD:
+            raise ValueError("Nieprawidłowy dziennik AI")
+        row = json.loads(record.decode("utf-8"), object_pairs_hook=unique_fields)
         if not isinstance(row, dict) or not isinstance(row.get("type"), str):
-            return None
+            raise ValueError("Nieprawidłowy dziennik AI")
+        if "timestamp" in row:
+            stamp = row["timestamp"]
+            if not isinstance(stamp, str) or not re.fullmatch(
+                    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,9})?Z", stamp):
+                raise ValueError("Nieprawidłowy format czasu UTC")
+            datetime.strptime(stamp[:19], "%Y-%m-%dT%H:%M:%S")  # Sprawdź również kalendarz i zakres godzin.
+        if "ordinal" in row and (type(row["ordinal"]) is not int or not 0 <= row["ordinal"] < 2**63):
+            raise ValueError("Nieprawidłowy numer wpisu")
         kind = row["type"]
         if codex:
             payload = row.get("payload")
             if not isinstance(payload, dict):
-                return None
+                raise ValueError("Nieprawidłowy dziennik AI")
             if index == 0 and kind != "session_meta":
-                return None
-            if kind == "session_meta" and payload.get("id") != session:
-                return None
+                raise ValueError("Nieprawidłowy dziennik AI")
+            if kind == "session_meta":
+                if index or payload.get("id") != session:
+                    raise ValueError("Niezgodny identyfikator pliku Codex")
+                parent = payload.get("session_id", session)
+                if parent != session:
+                    # W zapisach guardian nazwa pliku odpowiada id podagenta.
+                    if (payload.get("source") != {"subagent": {"other": "guardian"}}
+                            or not isinstance(parent, str) or str(UUID(parent)) != parent):
+                        raise ValueError("Niezgodny identyfikator sesji Codex")
             conversation |= (kind == "response_item" and payload.get("type") == "message"
                              and payload.get("role") in ("user", "assistant"))
         else:
             if row.get("sessionId", session) != session:
-                return None
+                raise ValueError("Nieprawidłowy dziennik AI")
+            if agent and row.get("agentId", agent) != agent:
+                raise ValueError("Niezgodny identyfikator podagenta Claude")
             if kind in ("user", "assistant"):
+                if agent and (row.get("agentId") != agent or row.get("isSidechain") is not True):
+                    raise ValueError("Niepotwierdzona wiadomość podagenta Claude")
                 message = row.get("message")
                 if row.get("sessionId") != session or not isinstance(message, dict) or message.get("role") != kind:
-                    return None
+                    raise ValueError("Nieprawidłowy dziennik AI")
                 conversation = True
+        yield record, row
+    if not conversation:
+        raise ValueError("Brak wiadomości w dzienniku AI")
+
+
+def encode(obj):
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+
+
+def message_fingerprints(path, data, expected=None):
+    """Porównaj kolejno wszystkie rekordy. Zmienny jest tylko czas i numer wpisu."""
+    hashes = bytearray()
+    control = bytearray()
+    if expected is not None and (not isinstance(expected, bytes) or not expected or len(expected) % 32):
+        return None
+    for record, row in session_records(path, data):
+        if expected is not None and len(hashes) == len(expected):
+            control.extend(record)
+            continue
+        # Dokładna zgodność reprezentacji odrzuca m.in. powtórzone klucze JSON.
+        if encode(row) + b"\n" != record:
+            return None
+        meta = {key: row.pop(key) for key in ("timestamp", "ordinal") if key in row}
+        hashes.extend(hashlib.sha256(encode(row)).digest())
+        if expected is not None:
+            control.extend(encode(meta) + b"\n")
+    if expected is None:
+        return bytes(hashes)
+    return bytes(control) if hashes == expected else None
+
+
+def other_records(path, data, known, messages=None):
+    """Przygotuj drugą kontrolę. Pełny oryginał zawsze skanujemy osobno."""
+    from experimental.detections import CHAT, EXTENSIONS
+    remainder = bytearray()
+    quoted = unknown = 0
+    for record, row in session_records(path, data):
+        kind = row["type"]
         keys = set(quote_keys(record))
         if not keys:
             remainder.extend(record)
@@ -99,8 +175,18 @@ def other_records(path, data, known):
         if kind not in CHAT:
             return None
         # Dopuszczamy też dosłowną, stałą listę rozszerzeń z dokumentacji projektu.
-        if not keys <= known and (EXTENSIONS not in record or
-                                   record.lower().count(b".wsf") != record.count(EXTENSIONS)):
-            return None
-        quoted = True
-    return bytes(remainder) if quoted and conversation and remainder else None
+        documented = EXTENSIONS in record and record.lower().count(b".wsf") == record.count(EXTENSIONS)
+        if not documented and not keys <= known:
+            unknown += 1
+            quoted += bool(keys & known)
+            continue
+        quoted += 1
+        # Zachowaj też resztę tej samej wiadomości, w tym załączniki i wyniki narzędzi.
+        remainder.extend(re.sub(rb"\.wsf", b"    ", record, flags=re.I))
+    if unknown:
+        if messages is not None:
+            messages.append(f"AI log • records with known quotes: {quoted}, "
+                            f"records with unknown quotes: {unknown}. "
+                            f"Review required • {path}")
+        return None
+    return bytes(remainder) if quoted else None

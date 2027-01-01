@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
     QLayout,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QStackedWidget,
     QTabWidget,
@@ -164,7 +165,7 @@ def fit_columns(table, stretch, elide=Qt.TextElideMode.ElideRight):
     table.setWordWrap(False)
 
 
-def make_dialog(parent, title, width=640):
+def make_dialog(parent, title, width=640, scroll=False):
     """Okno w stylu panelu: treść u góry, przyciski w stopce."""
     dialog = PanelDialog(parent)
     dialog.setWindowTitle(title)
@@ -175,7 +176,15 @@ def make_dialog(parent, title, width=640):
     outer.setSpacing(18)
     body, footer = QVBoxLayout(), QHBoxLayout()
     body.setSpacing(14)
-    outer.addLayout(body, 1)
+    if scroll:
+        content = QWidget()
+        content.setLayout(body)
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setWidget(content)
+        outer.addWidget(area, 1)
+    else:
+        outer.addLayout(body, 1)
     outer.addLayout(footer)
     return dialog, body, footer
 

@@ -178,7 +178,7 @@ def ai_log_note(line):
         from experimental import detections
         parts = tuple(os.fsencode(p) for p in Path(path).relative_to("/home").parts)
         if detections.session_file(parts, verdict, os.stat(path, follow_symlinks=False)):
-            return ("This signature also responds to the text itself with file extensions, so it's probably a false alarm. The contents of the file have not been checked.")
+            return ("This signature can match file extensions quoted in AI conversations. The detection needs verification.")
     except (ImportError, OSError, ValueError):
         pass
     return ""
@@ -3402,8 +3402,9 @@ class Panel(QWidget):
 
     def record_hit(self, line):
         note = ai_log_note(line)
-        if note and (review := self.history_page.store.reviewed_log(line, self.log_references)):
-            digest, suffix, changed, mode = review
+        previous_messages = len(self.messages)
+        if note and (review := self.history_page.store.reviewed_log(line, self.log_references, self.messages)):
+            digest, suffix, changed, base_digest, mode = review
             if mode == "manual":
                 self.false_positives.append({"detection": line, "sha256": digest,
                                              "identity": identity(line.rsplit(": ", 1)[0])})
@@ -3412,7 +3413,7 @@ class Panel(QWidget):
             try:
                 target = Path(self.tmp.name) / f'Control-{len(self.detections)}.jsonl'
                 target.write_bytes(suffix)
-                self.log_checks[len(self.detections)] = (digest, changed, target, mode)
+                self.log_checks[len(self.detections)] = (digest, changed, target, base_digest, mode)
             except OSError:
                 self.messages.append("Couldn't get the log ready for inspection. " + line)
         self.found += 1
@@ -3420,8 +3421,11 @@ class Panel(QWidget):
         # Tożsamość zaraz po wykryciu: po zmianie nazwy panel odnajdzie plik po i-węźle.
         self.detected_files.append(identity(line.rsplit(": ", 1)[0]))
         self.scan_out.appendPlainText("⚠ " + line)
-        if note:
-            self.scan_out.appendPlainText("   ↳ " + note)
+        if len(self.detections) - 1 in self.log_checks:
+            self.scan_out.appendPlainText("   ↳ AI log detection awaiting verification.")
+        elif note:
+            detail = self.messages[-1] if len(self.messages) > previous_messages else note
+            self.scan_out.appendPlainText("   ↳ " + detail)
 
     def check_ai_logs(self):
         # Do końca weryfikacji każde trafienie pozostaje aktywne. Oryginał skanujemy
@@ -3430,9 +3434,9 @@ class Panel(QWidget):
         proc = QProcess(self)
         proc.slot = -1
         self.running.append(proc)
-        self.current.setText('Verification of AI logs...')
+        self.current.setText(f"Verifying AI log detections ({len(checks)})…")
         args = ["--allmatch", "--alert-exceeds-max", "--alert-encrypted", "--no-summary"]
-        for index, (_, _, target, _) in checks.items():
+        for index, (_, _, target, _, _) in checks.items():
             args.extend([self.detections[index].rsplit(": ", 1)[0], str(target)])
 
         def finished(code, status):
@@ -3444,7 +3448,7 @@ class Panel(QWidget):
                      and status == QProcess.ExitStatus.NormalExit and not proc.readAllStandardError())
             results = set(bytes(proc.readAllStandardOutput()).decode(errors="replace").splitlines())
             for index in sorted(checks, reverse=True):
-                digest, changed, target, mode = checks[index]
+                digest, changed, target, base_digest, mode = checks[index]
                 line = self.detections[index]
                 path = line.rsplit(": ", 1)[0]
                 try:
@@ -3459,8 +3463,15 @@ class Panel(QWidget):
                     self.detected_files.pop(index)
                     self.false_positives.append({"detection": line, "sha256": digest, mode: True,
                                                  "identity": identity(path)})
-                    msg = ('Automatically verified false alarm AI • ' if mode == "auto_ai"
-                           else 'Appendix OK, earlier false alarm • ') + line
+                    if base_digest:
+                        self.false_positives[-1]["reviewed_sha256"] = base_digest
+                    if mode == "metadata_checked":
+                        self.false_positives[-1].update(auto_ai=True, reason="Messages match after metadata changes")
+                        msg = "AI messages match. Metadata and appended records passed verification • " + line
+                    elif mode == "auto_ai":
+                        msg = "Automatically verified AI false positive • " + line
+                    else:
+                        msg = "Appended records passed verification for a previous false positive • " + line
                 else:
                     msg = 'False alarm not confirmed in the AI log • ' + line
                     for alert in sorted((original - {line}) | added):

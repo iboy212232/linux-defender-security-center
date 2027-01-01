@@ -48,6 +48,8 @@ Find scan profiles and benchmarks under Settings → Performance. During daemon-
 
 Verification of known false positives in AI conversation logs runs locally and is off by default. For supported records, it can suppress repeated notifications. ClamAV's verdict and quarantine decisions stay the same.
 
+When enabled, the panel recognizes Codex guardian sessions and Claude subagent logs. It stores ordered record hashes for manually reviewed versions. If only timestamps or sequence numbers change, the panel checks the full log again and separately scans the metadata and any appended records. Unknown quotes, conflicting session IDs and incomplete checks leave the alert active. Verification supports logs up to 24 MiB and records up to 2 MiB. Larger files still go through ClamAV.
+
 Scan reports are stored under `~/.local/state/clamav-panel` and may contain file paths and error messages. Review exports before sharing them.
 
 ## Requirements

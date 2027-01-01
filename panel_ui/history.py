@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (
 )
 
 from experimental import ai_settings
-from .ai_logs import other_records, reference_keys, snapshot
+from .ai_logs import message_fingerprints, other_records, reference_keys, session_records, snapshot
 from .legacy import legacy_text, read_report
 from .widgets import TabPage, add_fields, fit_columns, make_dialog, plain_label
 
@@ -103,7 +103,41 @@ def find_moved(roots, files):
     return None, complete
 
 
-def after_reviews(reports):
+def file_stamp(path):
+    try:
+        info = os.lstat(path)
+        return info.st_dev, info.st_ino, info.st_ctime_ns
+    except OSError:
+        return None
+
+
+def verified_version(path, item, decisions):
+    """Wymagaj aktualnej decyzji i powiązania z dokładną wersją ze starego alarmu."""
+    current = identity(path)
+    if not current:
+        return False
+    try:
+        sample = snapshot(path)
+    except OSError:
+        return False
+    if not sample or current != identity(path):
+        return False
+    digest = hashlib.sha256(sample[0]).hexdigest()
+    for check in decisions:
+        if check.get("sha256") != digest or check.get("identity", item) != current:
+            continue
+        if current == item:
+            return True
+        # Samo trafienie pod tą samą ścieżką nie wystarczy. Stary plik musiał
+        # zostać zweryfikowany, a bieżąca kontrola musi opierać się na jego SHA.
+        base = check.get("reviewed_sha256")
+        if base and (check.get("metadata_checked") or check.get("append_checked")):
+            if any(old.get("identity") == item and old.get("sha256") == base for old in decisions):
+                return True
+    return False
+
+
+def after_reviews(reports, checked=None):
     """Odejmij wyłącznie trafienia tej samej wersji pliku zweryfikowane później."""
     if not ai_settings.enabled():
         yield from reports
@@ -117,17 +151,9 @@ def after_reviews(reports):
             for line, item in zip(lines, files):
                 path = line.rsplit(": ", 1)[0]
                 decisions = reviewed.get(line, ())
-                verified = False
-                if decisions and item and item == identity(path):
-                    try:
-                        sample = snapshot(path)
-                    except OSError:
-                        sample = None
-                    if sample and item == identity(path):
-                        digest = hashlib.sha256(sample[0]).hexdigest()
-                        verified = any(check.get("sha256") == digest and check.get("identity", item) == item
-                                       for check in decisions)
-                if not verified:
+                if decisions and item and checked is not None:
+                    checked.setdefault(path, file_stamp(path))
+                if not (decisions and item and verified_version(path, item, decisions)):
                     pending.append((line, item))
             if len(pending) != len(lines):
                 report = dict(report, found=len(pending), detections=[x[0] for x in pending],
@@ -176,9 +202,11 @@ class ScanHistory:
                 found INTEGER NOT NULL, report TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS reviewed_logs (
                 detection TEXT PRIMARY KEY, digest TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS reviewed_messages (
+                detection TEXT PRIMARY KEY, digest TEXT NOT NULL, fingerprints BLOB NOT NULL)""")
             yield db
 
-    def reviewed_log(self, line, references=None):
+    def reviewed_log(self, line, references=None, messages=None):
         """Skrót, rekordy do dodatkowego skanu, ctime oraz rodzaj weryfikacji."""
         if not ai_settings.enabled():
             return None
@@ -201,10 +229,11 @@ class ScanHistory:
             data, changed = sample
             digest = hashlib.sha256(data).hexdigest()
             if not row:
-                extra = other_records(path, data, references["keys"])
-                return (digest, extra, changed, "auto_ai") if extra else None
+                extra = other_records(path, data, references["keys"], messages)
+                return (digest, extra, changed, None, "auto_ai") if extra else None
             if digest == row[0]:
-                return digest, b"", changed, "manual"
+                self.remember_messages(line, row[0], path, data)
+                return digest, b"", changed, None, "manual"
             # Dawne decyzje zawierają tylko SHA-256. Szukaj granicy rekordu jednym przejściem.
             if not data.endswith(b"\n"):
                 return None
@@ -216,17 +245,42 @@ class ScanHistory:
                 if record.endswith(b"\n") and prefix.hexdigest() == row[0]:
                     break
             else:
+                with self.connect() as db:
+                    saved = db.execute("SELECT fingerprints FROM reviewed_messages WHERE detection=? AND digest=?",
+                                       (line, row[0])).fetchone()
+                if saved and references is not None:
+                    control = message_fingerprints(path, data, saved[0])
+                    if control:
+                        return digest, control, changed, row[0], "metadata_checked"
+                if messages is not None:
+                    messages.append("The previously reviewed part of this AI log has changed. "
+                                    "Review required • " + line)
                 return None
-            suffix = data[start:]
-            for record in BytesIO(suffix):
-                if len(record) > 1024**2:
-                    return None
-                entry = json.loads(record.decode("utf-8"))
-                if not isinstance(entry, dict) or not isinstance(entry.get("type"), str):
-                    return None
-            return digest, suffix, changed, "append_checked"
+            # Sprawdź dopisek w kontekście nagłówka i ścieżki całej sesji.
+            for _ in session_records(path, data):
+                pass
+            self.remember_messages(line, row[0], path, data[:start])
+            return digest, data[start:], changed, row[0], "append_checked"
         except (OSError, sqlite3.Error, ValueError, RecursionError, RuntimeError, ImportError):
             return None
+
+    def remember_messages(self, line, digest, path, data):
+        """Punktem odniesienia może być tylko wersja z ręcznej weryfikacji."""
+        from experimental.detections import SIGNATURE
+        if line.rpartition(": ")[2] != SIGNATURE:
+            return
+        try:
+            with self.connect() as db:
+                if db.execute("SELECT 1 FROM reviewed_messages WHERE detection=? AND digest=?",
+                              (line, digest)).fetchone():
+                    return
+                hashes = message_fingerprints(path, data)
+                if hashes:
+                    db.execute("""INSERT OR REPLACE INTO reviewed_messages
+                                  SELECT detection, digest, ? FROM reviewed_logs WHERE detection=? AND digest=?""",
+                               (hashes, line, digest))
+        except (OSError, sqlite3.Error, ValueError, RecursionError, RuntimeError):
+            pass  # Brak dodatkowego porównania nie unieważnia zgodnego SHA-256.
 
     def add(self, report):
         with self.connect() as db:
@@ -254,7 +308,8 @@ class ScanHistory:
             last, count = db.execute("SELECT (SELECT max(id) FROM scans), (SELECT count(*) FROM scans)").fetchone()
             info = self.path.stat()
             key = last, count, info.st_ino, info.st_mtime_ns, ai_settings.enabled()
-            if key == self._summary_key:
+            if key == self._summary_key and all(
+                    file_stamp(path) == stamp for path, stamp in self._checked_files.items()):
                 attempt, newest, reports = self._summary
                 # Pliki mogą zniknąć bez zmiany historii: regułę liczymy przy każdym odczycie.
                 return attempt, newest, unresolved_detection(reports, resolved)
@@ -271,7 +326,9 @@ class ScanHistory:
             rows = db.execute("""SELECT id, report FROM scans
                                  WHERE id >= (SELECT min(id) FROM scans WHERE found > 0)
                                  ORDER BY id DESC""")
-            reports = list(after_reviews(dict(read_report(row[1]), _id=row[0]) for row in rows))
+            checked = {}
+            reports = list(after_reviews((dict(read_report(row[1]), _id=row[0]) for row in rows), checked))
+            self._checked_files = checked
             self._summary = attempt, newest, reports
             self._summary_key = key
             return attempt, newest, unresolved_detection(reports, resolved)
@@ -320,7 +377,9 @@ def slowest_lines(data):
 
 
 def reviewed_lines(data, automatic=False):
-    return [f"{item['detection']}  •  SHA-256 {item['sha256']}" for item in data.get("false_positives", ())
+    return [f"{item['detection']}  •  SHA-256 {item['sha256']}"
+            + (f"  •  {item['reason']}" if item.get("reason") else "")
+            for item in data.get("false_positives", ())
             if bool(item.get("auto_ai")) == automatic]
 
 
@@ -469,7 +528,7 @@ class HistoryPage(TabPage):
         if not report:
             return
         number = lambda n: f"{n:,}".replace(",", " ")
-        dialog, body, footer = make_dialog(self, 'Scan report', 820)
+        dialog, body, footer = make_dialog(self, 'Scan report', 820, scroll=True)
         head = QHBoxLayout()
         title = plain_label(report["label"])
         title.setStyleSheet("font-size: 16px; font-weight: bold")
@@ -531,6 +590,12 @@ class HistoryPage(TabPage):
         footer.addWidget(export)
         footer.addStretch()
         footer.addWidget(close)
+        # Treść przewija się wewnątrz okna, a przyciski pozostają widoczne.
+        screen = dialog.screen().availableGeometry()
+        content_height = body.sizeHint().height()
+        chrome_height = footer.sizeHint().height() + 40 + dialog.layout().spacing() + 4
+        dialog.resize(min(820, int(screen.width() * 0.9)),
+                      min(content_height + chrome_height, int(screen.height() * 0.8)))
         dialog.exec()
         dialog.deleteLater()
 
