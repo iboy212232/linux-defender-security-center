@@ -2,7 +2,7 @@
 set -euo pipefail
 src=$(cd "$(dirname "$0")/.." && pwd)
 out=$(realpath -m "${1:?Podaj katalog wynikowy}")
-version=0.2.0
+version=0.2.1
 mkdir -p "$out"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -18,7 +18,7 @@ Priority: optional
 Depends: python3 (>= 3.10), python3-pyqt6, python3-pyqt6.qtsvg, clamav, bash, coreutils, util-linux, findutils, grep
 Suggests: clamav-daemon, clamav-freshclam, pkexec, qt6-wayland
 Description: Linux Defender Security Center
- Skanowanie, kwarantanna i monitorowanie stanu ochrony.
+ Scanning, quarantine and protection status monitoring.
 CONTROL
 dpkg-deb --root-owner-group --build "$tmp/deb" "$out/clamav-panel_${version}_all.deb"
 mkdir -p "$tmp/rpm/"{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}

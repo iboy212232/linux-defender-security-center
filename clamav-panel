@@ -88,11 +88,11 @@ def benchmark_summary():
 
 
 APP_TASKS = {
-    "Firefox": 'Render local site',
+    "Firefox": 'Render a local page',
     "Writer": 'Text → PDF',
     "Calc": "CSV → PDF",
-    "Kate": 'First reading of file',
-    "Dolphin": 'First Folder Reading',
+    "Kate": 'First file read',
+    "Dolphin": 'First directory read',
     "ZIP": 'Unpacking 1000 files',
     "npm": 'Installation of a local package',
     "Docker": 'Server Version',
@@ -288,7 +288,7 @@ class LoadPolicy:
         if data.get("game"):
             return 0, "GameMode"
         if self.overloaded:
-            return 0, 'high load CPU'
+            return 0, 'high CPU load'
         if temp is not None and temp >= 80:
             return 1, 'CPU temperature'
         if self.io_busy:
@@ -298,7 +298,7 @@ class LoadPolicy:
         if load is not None and load >= 55:
             return min(limit, 2), 'CPU load'
         if data.get("idle"):
-            return limit, 'inaction'
+            return limit, 'idle'
         return max(1, limit // 2), 'computer work' if data.get("idle") is False else 'no session data'
 
 
@@ -526,7 +526,7 @@ class Benchmark(QThread):
 
     def check(self):
         if self.stop.is_set():
-            raise InterruptedError("Benchmark anulowany.")
+            raise InterruptedError("Benchmark cancelled.")
 
     def scan_list(self, path, count):
         self.check()
@@ -541,7 +541,7 @@ class Benchmark(QThread):
                         break
                     except subprocess.TimeoutExpired as exc:
                         if time.monotonic() > deadline:
-                            raise TimeoutError('No response clamp for 60 s.') from exc
+                            raise TimeoutError('No response from clamd for 60 seconds.') from exc
             finally:
                 if proc.poll() is None:
                     proc.kill()
@@ -772,7 +772,7 @@ class ScanPlan(TabPage):
         line = QHBoxLayout()
         self.policy = QComboBox()
         self.policy.setAccessibleName('After connecting the USB device')
-        self.policy.addItems(['Only by hand', 'Ask after plugin', 'Scan Auto'])
+        self.policy.addItems(['Manual only', 'Ask after connection', 'Scan automatically'])
         self.policy.setCurrentIndex(self.config["usb"])
         self.policy.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.devices = QComboBox()
@@ -937,7 +937,7 @@ class ScanPlan(TabPage):
             self.usb_fold.setChecked(True)
         self.usb_hint.setText('The device is waiting for the current operation to be completed.' if self.pending and self.panel.scanning()
                               else 'The scan includes selected volumes.' if mounts else
-                              'No USB media installed. Open the flash drive in the file manager.')
+                              'No mounted USB media. Open the drive in the file manager to mount it.')
 
     def manual_usb(self):
         path = self.devices.currentText()
@@ -1233,7 +1233,7 @@ class Panel(QWidget):
         self.refresh_monitor_autostart()
         self.scope_fold = fold_widget(layout, 'Scope of the monitor and exclusion', self.monitor_scope)
         self.legacy = QWidget()
-        self.advanced = fold_widget(layout, "Monitor systemowy (clamonacc)", self.legacy)
+        self.advanced = fold_widget(layout, "System monitor (clamonacc)", self.legacy)
         legacy_layout = QVBoxLayout(self.legacy)
         legacy_layout.setContentsMargins(0, 0, 0, 0)
         self.legacy_info = QLabel()
@@ -1252,7 +1252,7 @@ class Panel(QWidget):
         self.stop_trial = QPushButton('Stop the test without changing the system settings')
         self.stop_trial.setEnabled(False)
         self.stop_trial.clicked.connect(lambda: self.monitor_action("stop", TRIAL))
-        self.measure_fold, measurements = disclosure(layout, 'Time test and measurement archive')
+        self.measure_fold, measurements = disclosure(layout, 'Timed trial and measurement history')
         layout.addWidget(self.stop_trial)
         self.stop_trial.hide()
         self.measurement = QLabel()
@@ -1267,7 +1267,7 @@ class Panel(QWidget):
                 self.measurement.setText(benchmark_summary())
         tabs.currentChanged.connect(show_measurement)
         self.settings.currentChanged.connect(show_measurement)
-        note = QLabel("The monitor checks the files after the record. It doesn't block the opening. The timer expires after 5 minutes.")
+        note = QLabel("The monitor checks files after they are written. It does not block opening files. The timed trial expires after 5 minutes.")
         note.setWordWrap(True)
         measurements.addWidget(note)
         layout.addStretch()
@@ -1406,7 +1406,7 @@ class Panel(QWidget):
             lay.addWidget(note)
             lay.addStretch()
             return page, note, lay
-        heading = QLabel({"disk": 'Disk usage', "upd": f"Available updates ({linux.MANAGER or 'no package manager'})", "ssh": 'Failed login from the last 7 days'}[key])
+        heading = QLabel({"disk": 'Disk usage', "upd": f"Available updates ({linux.MANAGER or 'no package manager'})", "ssh": 'Failed logins in the last 7 days'}[key])
         heading.setObjectName("section")
         lay.addWidget(heading)
         columns = {"upd": ('Package', 'Version', 'Repository'), "disk": ('Mount point', 'Size', 'Busy.', 'Use'),
@@ -1539,7 +1539,7 @@ class Panel(QWidget):
         self.usage.setVisible(bool(disks))
         self.usage.setValue(min(worst, 100))
         self.usage.setStyleSheet("QProgressBar::chunk { background: " + (self.good if disk_ok else self.warn) + "; }")
-        self.set_tile("disk", 'Disk', f'The most full: {worst}%' if disks else 'Not available',
+        self.set_tile("disk", 'Disk', f'Highest usage: {worst}%' if disks else 'Not available',
                       "" if disks else "Couldn't read the disk occupation.",
                       disk, [[t, size, used, int(pct)] for t, size, used, pct in disks])
         u = self.updates
@@ -1641,9 +1641,9 @@ class Panel(QWidget):
                          ('Remove Rule', lambda: self.osn_act("delete")),
                          ('Enable/disable OpenSnitch', self.osn_service)):
             b = QPushButton(text)
-            if text.startswith("Wczytaj"):
+            if text.startswith("Load"):
                 b.setObjectName("primary")
-            elif text.startswith('Delete'):
+            elif text.startswith('Remove'):
                 b.setObjectName("danger")
             b.clicked.connect(fn)
             self.osn_buttons.append(b)
@@ -1882,11 +1882,11 @@ class Panel(QWidget):
         report = monitor_text(MONITOR_STATUS, validated=state)
         invocation = data.get("invocation")
         title, monitor_level = monitor_summary(running, invocation, state, report, data.get("started"))
-        if running is True and report != "nieczytelny stan" and (not invocation or invocation != state.get("invocation")):
+        if running is True and report != "unreadable state" and (not invocation or invocation != state.get("invocation")):
             report = title
         elif running is not True and not state.get("aborted"):
             report = title
-        self.protection_info.setText(f'User Monitor (Experimental) {report}\nTime sample  {service_label(trial)}')
+        self.protection_info.setText(f'User Monitor (Experimental) {report}\nTimed trial  {service_label(trial)}')
         current = running is True and bool(invocation) and state.get("invocation") == invocation
         unresolved = state.get("unresolved_scans", 0) if current else 0
         self.monitor_files.setVisible(bool(unresolved))
@@ -1957,7 +1957,7 @@ class Panel(QWidget):
                 '; failed to search the entire scan range'
             previous = found["_id"] != latest["_id"]
             source = 'Previous scan' if previous else 'Last scan'
-            issues.append((Level.ERROR, f"{source} z {when(found)} • unexplained detection: {found['found']} (History → Report No. {found['_id']}{where})"))
+            issues.append((Level.ERROR, f"{source} at {when(found)} • unexplained detection: {found['found']} (History → Report No. {found['_id']}{where})"))
         if newest and newest["status"] in ('Error', 'Incomplete', 'No verdict'):
             issues.append((Level.UNKNOWN, f"Last scan ({when(newest)}): {newest['status'].lower()}"))
         return (text, not complete), issues
@@ -2286,7 +2286,7 @@ class Panel(QWidget):
         self.toggle.setEnabled(False)
         self.monitor_auto_button.setEnabled(False)
         if expected_auto is not None:
-            self.monitor_auto_button.setText("Zapisywanie…")
+            self.monitor_auto_button.setText("Saving…")
         self.new_quarantine.setEnabled(False)
         timer = QTimer(process)
         timer.setSingleShot(True)
@@ -2367,7 +2367,7 @@ class Panel(QWidget):
         load_row = QHBoxLayout()
         load_row.addWidget(QLabel('Load'))
         load_row.addWidget(self.load_mode)
-        help_label = QLabel('Adapting responds to load, temperature, battery and Gamemode. The game mode uses 1 task.')
+        help_label = QLabel('Adapting responds to load, temperature, battery and Gamemode. Game mode uses one task.')
         help_label.setObjectName("hint")
         help_label.setWordWrap(True)
         load_row.addWidget(help_label, 1)
@@ -2379,7 +2379,7 @@ class Panel(QWidget):
         self.scan_buttons.extend([self.method, self.compare, self.skip_unchanged, self.skip_volatile, self.auto_retry])
         self.bench_fold, advanced = disclosure(layout, 'Scan method and performance tests')
         advanced.addLayout(methods)
-        note = QLabel('The test will compare the load profiles and select the number of simultaneous tasks.')
+        note = QLabel('The benchmark compares load profiles and selects the number of concurrent tasks.')
         note.setWordWrap(True)
         note.setObjectName("hint")
         advanced.addWidget(note)
@@ -2433,16 +2433,16 @@ class Panel(QWidget):
         self.method = QComboBox()
         self.method.addItems(METHODS)
         self.method.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
-        self.method.setToolTip('Automatic takes into account measurements and limitations of Clamd access to home catalogues in SELinux.')
+        self.method.setToolTip('Automatic mode considers benchmark results and SELinux restrictions on clamd access to home directories.')
         self.method.activated.connect(lambda _: self.save_profile())
         self.settings_path = STATE.parent / "performance.json"
         self.skip_unchanged = QCheckBox('Skip files unchanged from clean scan (up to 14 days)')
-        self.skip_unchanged.setToolTip('The file with the same i-node, size and time as the clean result is not scanned again. The results expire after 10 and 14 days. For copies of selected files, the panel compares SHA-256.')
+        self.skip_unchanged.setToolTip('Files with the same inode, size and timestamps as a clean result are not rescanned. Results expire after 10–14 days. The panel compares SHA-256 for copies of selected files.')
         self.skip_unchanged.setChecked(True)
         self.auto_retry = QCheckBox('Repeat analysis after exceeding the limit (10 and 30 min per file)')
         self.auto_retry.setChecked(True)
-        self.auto_retry.setToolTip('After scanning, the panel will launch a temporary clamp with higher limits. This can extend the scan and increase RAM consumption. Only confirmed results of OK enter memory.')
-        self.skip_volatile = QCheckBox('Skip browser cache in your home scan\nand LevelDB Claude and Discorda bases')
+        self.auto_retry.setToolTip('After the main scan, the panel starts a temporary clamd instance with higher limits. This can extend scanning and increase RAM use. Only confirmed clean results are cached.')
+        self.skip_volatile = QCheckBox('Skip browser cache in your home scan\nand Claude and Discord LevelDB databases')
         self.skip_volatile.setToolTip('Excluded directories will not be checked:\n' + "\n".join(volatile_dirs()))
         selected = AUTO
         try:
@@ -2555,7 +2555,7 @@ class Panel(QWidget):
         pair = self.comparisons.get(str(self.target_threads()))
         if pair:
             return f'clamdscan {pair[0]:.0f}   •   Unix {pair[1]:.0f} files/s'
-        return 'No comparison for this profile'
+        return 'No comparison results for this profile'
 
     def selected_method(self):
         if self.method.currentIndex():
@@ -2630,7 +2630,7 @@ class Panel(QWidget):
         self.display_scores(self.scores)
         self.set_engine(self.multithread)
         if job.error or job.stop.is_set():
-            self.benchmark_progress(0, (job.error or "Benchmark anulowany.") + ' The previous settings have been retained.')
+            self.benchmark_progress(0, (job.error or "Benchmark cancelled.") + ' The previous settings have been retained.')
         else:
             self.bench_bar.setValue(self.bench_bar.maximum())
             self.show_recommendation()
@@ -2657,7 +2657,7 @@ class Panel(QWidget):
         overview.addWidget(self.engine, 1)
         l.addLayout(overview)
         engine_row = self.engine_row = QHBoxLayout()
-        self.enable_btn = QPushButton('Enable multifaceted mode (password)')
+        self.enable_btn = QPushButton('Enable multithreaded mode (password)')
         self.enable_btn.hide()
         self.enable_btn.clicked.connect(self.enable_multithread)
         engine_row.addWidget(self.enable_btn)
@@ -2681,12 +2681,12 @@ class Panel(QWidget):
         self.scan_buttons = [self.quick, self.profile, self.sync_btn, self.full_speed, self.enable_btn]
         for n, (symbol, text, sub, tip, fn) in enumerate((
                 ("home", 'Home Folder Scan', 'Your files and cache', "", self.quick_scan),
-                ("system", 'Full system scan', 'All available files', "Root files that you don't have access to are ignored.",
+                ("system", 'Full system scan', 'All available files', "Files owned by root that you cannot access are skipped.",
                  self.full_scan),
                 ("changes", 'Changes scan', 'Changes in the home directory',
-                 "Quick, but it won't detect old files after new signatures from time to time do a full scan.",
+                 "Quick scans may miss older files after signature updates. Run a full scan periodically.",
                  self.incremental_scan),
-                ("folder", 'Scan the folder...', 'Or drop files in the window', "", self.folder_scan))):
+                ("folder", 'Scan a folder…', 'Or drop files in the window', "", self.folder_scan))):
             b = QPushButton()
             labels = QVBoxLayout(b)
             labels.setSizeConstraint(QVBoxLayout.SizeConstraint.SetMinimumSize)
@@ -2772,7 +2772,7 @@ class Panel(QWidget):
         self.resources_label = QLabel()
         self.resources_label.setObjectName("hint")
         self.resources_label.setWordWrap(True)
-        self.resources_label.setToolTip('CPU of the entire machine and RAM (RSS) engine process. Threads according to STATS clamp.')
+        self.resources_label.setToolTip('CPU usage is relative to the whole machine. RAM is the engine process RSS. Thread count comes from clamd STATS.')
         live.addWidget(self.resources_label)
         self.current = QLabel("")
         self.current.setTextFormat(Qt.TextFormat.PlainText)
@@ -2816,7 +2816,7 @@ class Panel(QWidget):
 
     def show_recommendation(self):
         if not self.multithread:
-            text = 'Benzmark requires a working clamp and access to its nest.'
+            text = 'The benchmark requires a running clamd and access to its socket.'
         elif self.scores:
             text = f'Best score • number of tasks: {self.best} • {self.scores[self.best]:.0f} files/s (median)'
         else:
@@ -2827,7 +2827,7 @@ class Panel(QWidget):
         try:
             script = socket_script(local_socket())
         except (ValueError, OSError) as exc:
-            QMessageBox.warning(self, 'Clamd Nest', str(exc))
+            QMessageBox.warning(self, 'Clamd socket', str(exc))
             return
         self.enable_btn.setEnabled(False)
         p = self.admin_process()
@@ -2836,8 +2836,8 @@ class Panel(QWidget):
 
     def enable_done(self, code, err):
         self.enable_btn.setEnabled(True)
-        QMessageBox.information(self, 'Multifaceted mode',
-                                "It's on." if code == 0 else f"Failed:\n{err.strip() or 'anulowano'}")
+        QMessageBox.information(self, 'Multithreaded mode',
+                                "It's on." if code == 0 else f"Failed:\n{err.strip() or 'cancelled'}")
         self.refresh_header()
 
     def scanning(self):
@@ -3027,7 +3027,7 @@ class Panel(QWidget):
         self.load_limit.clear()
         for level in sorted({1, *LEVELS}):
             if level <= self.target_threads():
-                self.load_limit.addItem(f'To-do limit: {level}', level)
+                self.load_limit.addItem(f'Task limit: {level}', level)
         self.load_limit.setCurrentIndex(self.load_limit.count() - 1)
         self.render_progress()
         self.tick.start(500)
@@ -3057,9 +3057,9 @@ class Panel(QWidget):
             self.effective_limit, reason = self.policy.decide(
                 self.load_mode.currentText(), self.load_limit.currentData(), data)
         limit = self.load_limit.currentData()
-        state = f'Current limit: {self.effective_limit} z {limit}' if self.effective_limit else 'Automatic pause'
+        state = f'Current limit: {self.effective_limit} / {limit}' if self.effective_limit else 'Automatic pause'
         if self.manual_pause:
-            state = 'Hand pause'
+            state = 'Manual pause'
         info = [state, reason]
         if self.load_mode.currentIndex() == 1 and data:
             if data.get("other_cpu") is not None:
@@ -3101,7 +3101,7 @@ class Panel(QWidget):
         if self.changed_worker:
             worker = self.changed_worker
             title = f'Changed Files • Sample {max(1, worker.attempt)}/3 • Completed {len(worker.results)}/{len(worker.paths)}'
-            self.scan_title.setText("Wstrzymano" if self.paused else title)
+            self.scan_title.setText("Paused" if self.paused else title)
             self.recent.setText(title)
             self.bar.setValue(len(worker.results))
             return
@@ -3128,13 +3128,13 @@ class Panel(QWidget):
         average = self.done / max(0.1, elapsed)
         eta = "—"
         if self.paused:
-            title = 'Ending the party...' if self.running else "Wstrzymano"
+            title = 'Finishing current batches…' if self.running else "Paused"
         elif self.listing:
             title = f'Search • {self.total:,} files'.replace(",", " ")
         else:
             title = f'Scanning • {int(elapsed // 60)} min {int(elapsed % 60):02d} s'
             if self.limited and self.auto_retry.isChecked():
-                self.resources_label.setText(self.resources_label.text() + f"   •   Do ponowienia: {self.limited}")
+                self.resources_label.setText(self.resources_label.text() + f"   •   Awaiting re-analysis: {self.limited}")
             if average and recent and not (self.limited and self.auto_retry.isChecked()) and (
                     self.walker.tail is None or self.sent < self.walker.tail):
                 seconds = int(max(0, self.total - self.done - self.limited - self.missing) / average)
@@ -3192,7 +3192,7 @@ class Panel(QWidget):
             self.scan_out.appendPlainText(f'At the end of the scan after the previous exceeding limit: {self.total - self.walker.tail}')
         if self.cached:
             count = f"{self.cached:,}".replace(",", " ")
-            self.scan_out.appendPlainText(f'Unchanged from pure result, without re-scan: {count}')
+            self.scan_out.appendPlainText(f'Unchanged since the clean result, without re-scan: {count}')
         if not self.total:
             self.scan_out.appendPlainText('No files to scan.')
             return self.scan_end()
@@ -3335,7 +3335,7 @@ class Panel(QWidget):
                 # Resztę tej partii sprawdzi clamdscan. Kolejne partie wracają do gniazda, bo tylko ono
                 # zasila pamięć czystych wyników; dopiero powtarzające się awarie wyłączają je na stałe.
                 scope = 'up to the end of the scan' if self.socket_failures >= 3 else 'for the rest of this lot'
-                note = f"Nest: {error}I'm going to clammscan. {scope}."
+                note = f"Socket: {error} • Falling back to clamscan. {scope}."
                 self.scan_out.appendPlainText(note)
                 self.messages.append(note)
                 self.scan_method = "Unix → clamdscan"
@@ -3510,17 +3510,17 @@ class Panel(QWidget):
                 if failed or (code == 1 and not (proc.hits or proc.limits)):
                     # Diagnostyka: bez tego nie wiadomo, który plik z partii wywołał błąd.
                     pending = [os.fsdecode(f).rstrip("\n") for f in proc.batch[proc.completed:]]
-                    self.messages.append(f'DIAG code={code} output={proc.extra} files from the first without result ({len(pending)}): {pending}')
+                    self.messages.append(f'DIAG code={code} output={proc.extra} files without a result ({len(pending)}): {pending}')
                     if not proc.reported_error:
                         self.errors += 1
                     detail = proc.detail or (proc.errorString() if status != QProcess.ExitStatus.NormalExit
                                              else "The scanner didn't give us the reason for the error.")
                     self.fatal = f'Incomplete scan ({cmd[0]}, code {code}). {detail}'
                     if cmd[0] == "clamdscan" and code == 2 and linux.restricted_home_scan(self.roots):
-                        self.fatal += (" SELinux can limit your system's clamp access to your home directory. Select Auto method to use local clampscan.")
+                        self.fatal += (" SELinux can limit your system clamd's access to your home directory. Select Auto method to use local clamscan.")
                 elif slot is not None:
                     if proc.completed != count:
-                        self.fatal = f'Scan incomplete. Results received for {proc.completed} z {count} files in the batch.'
+                        self.fatal = f'Scan incomplete. Results received for {proc.completed} of {count} files in the batch.'
                     else:
                         return self.dispatch()
             self.scan_end()
@@ -3626,7 +3626,7 @@ class Panel(QWidget):
                                  getattr(self, "clean_writer", None))
         self.retry_since = self.elapsed()
         self.retry.finished.connect(self.finish_retry, Qt.ConnectionType.QueuedConnection)
-        self.scan_out.appendPlainText(f'\nRe-analysis {number}/2 • files: {len(targets)} • do {settings.seconds // 60} min per file • {settings.depth} archive levels')
+        self.scan_out.appendPlainText(f'\nRe-analysis {number}/2 • files: {len(targets)} • limit {settings.seconds // 60} min per file • {settings.depth} archive levels')
         self.bar.setRange(0, len(targets))
         self.bar.setFormat('%v / %m files in this round •    %p%')
         self.resources = Resources()
@@ -3682,11 +3682,11 @@ class Panel(QWidget):
         if self.cancelled:
             stage = 'Cancellation'
         elif self.paused:
-            stage = 'End of tasks' if worker.active else "Wstrzymano"
+            stage = 'End of tasks' if worker.active else "Paused"
         title = f"Re-analysis {stats['round']}/2"
         self.scan_title.setText(title)
         self.bar.setValue(stats["processed"])
-        values = (("OK po ponowieniu", sum(r["clean"] for r in self.retry_rounds)), ('Saved', len(self.retry_saved)),
+        values = (("OK after retry", sum(r["clean"] for r in self.retry_rounds)), ('Saved', len(self.retry_saved)),
                   ('No verdict', self.limited), ('Detections', self.found))
         for (_, label), (name, value) in zip(self.metrics, values):
             label.setText(f"<span>{name}</span><br><b>{value}</b>")
@@ -3694,7 +3694,7 @@ class Panel(QWidget):
         self.volume.setText(f"<b>{stage}</b> • {elapsed // 60} min {elapsed % 60:02d} s • limit {stats['seconds'] // 60} min per file • {stats['depth']} archive levels")
         self.volume.setWordWrap(True)
         active = worker.active
-        info = f"Additional clamp • active tasks: {len(active)} • copies of SHA-256: {stats['copies']}"
+        info = f"Additional clamd instance • active tasks: {len(active)} • copies of SHA-256: {stats['copies']}"
         if worker.cache is None:
             info += ' • without writing to memory'
         if worker.pid:
@@ -3837,7 +3837,7 @@ class Panel(QWidget):
         else:
             status = 'Detections' if self.found else 'No verdict' if self.limited else 'Completed'
             rate = self.done / max(0.01, self.duration)
-            result = f'Ready to go {secs // 60} min {secs % 60} s. Medium {rate:.0f} files/s.'
+            result = f'Finished in {secs // 60} min {secs % 60} s. Average {rate:.0f} files/s.'
             if self.denied:
                 result += ' Only available files were checked.'
             if self.limited:
@@ -3852,28 +3852,28 @@ class Panel(QWidget):
             except OSError as exc:
                 result += f' Failed to save the result: {exc}'
         if self.multithread and (self.fatal or self.errors):
-            result += f' Sprawdzono {self.done} z {self.total} files.'
+            result += f' Checked {self.done} of {self.total} files.'
         if self.changed_details:
-            result += f' Changed files, OK after repeating: {self.changed_ok} z {len(self.changed_details)}.'
+            result += f' Changed files, OK after retry: {self.changed_ok} of {len(self.changed_details)}.'
         if self.false_positives:
             result += f' Verified false alarms: {len(self.false_positives)}.'
             automatic = sum(bool(item.get("auto_ai")) for item in self.false_positives)
             if automatic:
                 result += f' Including automatically verified AI alarms: {automatic}.'
         if self.missing:
-            result += f' Among the omitted files disappeared: {self.missing}.'
+            result += f' Files that disappeared before scanning: {self.missing}.'
         if self.retry_rounds:
             recovered = sum(r["clean"] for r in self.retry_rounds)
-            result += f' After re-examination OK: {recovered}, recorded in memory: {len(self.retry_saved)}.'
+            result += f' OK after re-analysis: {recovered}, recorded in memory: {len(self.retry_saved)}.'
         if self.hash_hits:
-            result += f' Among the tested were matched after SHA-256: {self.hash_hits}.'
+            result += f' Files matched by SHA-256: {self.hash_hits}.'
         if self.cached:
             result += f' Without re-scan, unchanged from a clean result: {self.cached}.'
-        result += f' Size: {self.scanned_bytes / 1000000000.0:.3f} GB Max.: {self.rates.peak:.0f} files/s.'
+        result += f' Size: {self.scanned_bytes / 1000000000.0:.3f} GB Peak: {self.rates.peak:.0f} files/s.'
         self.scan_out.appendPlainText(f'\n{result}\nDetection: {self.found}   • Errors: {self.errors}   • No verdict: {self.limited}   • No access: {self.denied}   • Other omissions: {self.omitted}')
         self.record_scan(status, result)
         if self.scan_label.startswith("Plan •") or self.scan_label == 'USB scan':
-            self.tray.showMessage(self.scan_label, f'{status} • files: {self.done} • detection: {self.found} • without a verdict: {self.limited}')
+            self.tray.showMessage(self.scan_label, f'{status} • files: {self.done} • detections: {self.found} • without a verdict: {self.limited}')
         self.refresh_header()
 
     def record_scan(self, status, result):
@@ -3932,7 +3932,7 @@ class Panel(QWidget):
         row.addWidget(refresh)
         layout.addLayout(row)
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(['Time', 'File', "Sygnatura ClamAV", 'Evaluation'])
+        self.table.setHorizontalHeaderLabels(['Time', 'File', "ClamAV signature", 'Evaluation'])
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.table.verticalHeader().hide()
@@ -4089,7 +4089,7 @@ class Panel(QWidget):
     # ---------- wykluczenia ----------
     def build_exclusions(self):
         w, l = self.tab_page()
-        note = QLabel('New disclaimers concern panel scans. The panel always takes into account ~/.cache. Change the list requires a password, creates a copy of the configuration and restarts the engine. If the restart fails, the panel will restore the previous settings.')
+        note = QLabel('New exclusions apply to panel scans. The panel always includes ~/.cache. Changing the list requires authorization, backs up the configuration and restarts the engine. If restart fails, the previous settings are restored.')
         note.setObjectName("hint")
         note.setWordWrap(True)
         l.addWidget(note)
@@ -4097,7 +4097,7 @@ class Panel(QWidget):
         columns.setSpacing(10)
         l.addLayout(columns, 1)
         folders, copies = QVBoxLayout(), QVBoxLayout()
-        for column, title in ((folders, 'Unable Folders'), (copies, 'Copies of configurations')):
+        for column, title in ((folders, 'Excluded folders'), (copies, 'Configuration backups')):
             columns.addLayout(column, 1)
             heading = QLabel(title)
             heading.setObjectName("section")

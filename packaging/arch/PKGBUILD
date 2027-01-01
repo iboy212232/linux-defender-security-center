@@ -1,6 +1,6 @@
 # Budowanie z rozpakowanego drzewa źródeł projektu.
 pkgname=clamav-panel
-pkgver=0.2.0
+pkgver=0.2.1
 pkgrel=1
 pkgdesc='Linux Defender Security Center'
 arch=('any')

@@ -46,9 +46,9 @@ Another tile is `add_tile(...)` ct `Panel.__init__` plus refreshing its text in 
 The release includes DEB packages for Debian/Ubuntu and RPM built for Fedora 45. Packages install the panel in `/usr` and make it available in the application menu. Dependence and availability of packages depend on distribution. Before installing check the totals of SHA-256 release.
 
 ```bash
-sudo apt install ./clamav-panel_0.2.0_all.deb
+sudo apt install ./clamav-panel_0.2.1_all.deb
 # Fedora 45
-sudo dnf install ./clamav-panel-0.2.0-1.fc45.noarch.rpm
+sudo dnf install ./clamav-panel-0.2.1-1.fc45.noarch.rpm
 ```
 
 Installed package is removed by `sudo apt remove clamav-panel` or `sudo dnf remove clamav-panel`. User data and settings remain in the home directory. Before removing, stop the monitor and disable its autostart in the panel. Do not run a file installer for the same system installation.

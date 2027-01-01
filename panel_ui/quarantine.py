@@ -51,12 +51,12 @@ class QuarantinePage(QWidget):
         l = QVBoxLayout(self)
         l.setContentsMargins(20, 20, 20, 20)
         l.setSpacing(12)
-        system = QLabel('System Quarantine ClamAV')
+        system = QLabel('System ClamAV quarantine')
         system.setObjectName("section")
         heading = QHBoxLayout()
         heading.addWidget(system, 1)
         load = QPushButton('Load with admin privileges')
-        load.setToolTip('Read File Names From /var/quarantine i /root/quarantine by pkexec.')
+        load.setToolTip('Read file names from /var/quarantine and /root/quarantine using administrator authorization.')
         load.clicked.connect(self.load_system)
         heading.addWidget(load)
         l.addLayout(heading)
@@ -102,7 +102,7 @@ class QuarantinePage(QWidget):
             item.setData(Qt.ItemDataRole.UserRole, row["id"])
             self.ulist.addItem(item)
         if not self.ulist.count():
-            self.ulist.addItem('(the quarrant of the new monitor is empty)')
+            self.ulist.addItem('(User monitor quarantine is empty)')
 
     def user_selected(self):
         item = self.ulist.currentItem()
@@ -112,7 +112,7 @@ class QuarantinePage(QWidget):
         quarantine = self.backend()
         entry, label = self.user_selected()
         if not entry or not quarantine or not self.panel.ask_plain(
-                'Bring it back?', f'{label}\n\nThis file is considered a threat. It will return to its former place with previous permissions. The existing file will not be overwritten. Reset only if it is a false alarm.'):
+                'Restore?', f'{label}\n\nThis file is considered a threat. It will return to its former place with previous permissions. The existing file will not be overwritten. Restore only if you are sure this is a false positive.'):
             return
         try:
             quarantine.restore(entry, self.user_store)
@@ -172,7 +172,7 @@ class QuarantinePage(QWidget):
             with os.scandir(self.system_store) as entries:
                 self.show_system(sorted((self.system_store, e.name) for e in entries if e.is_file(follow_symlinks=False)))
         except OSError:
-            self.qlist.addItem('No access to /var/quarantine or no directory. Use admin reading.')
+            self.qlist.addItem('No access to /var/quarantine or no directory. Use the administrator read action.')
 
     def selected(self):
         it = self.qlist.currentItem()
@@ -186,10 +186,12 @@ class QuarantinePage(QWidget):
         origins = self.panel.root_origin if directory == ROOT_STORE else self.panel.origin
         dst = origins.get(name)
         back = bool(dst and os.path.isdir(os.path.dirname(dst)) and not os.path.lexists(dst))
-        where = (f'to the old place\n{dst}\nand added to the list of permitted (all identical copies in the system) so that it does not go back to quarantine (up to ~1 min, without restarting services)') if back else f"do\n{RESTORE_DIR}"
+        where = (f"to its original location\n{dst}\nand added to the allow list for all identical copies. "
+                 "The reload may take up to a minute and does not restart services.") if back else f"to\n{RESTORE_DIR}"
         if not self.panel.ask_plain(
-            'Bring it back?',
-            f"{src}\n\nIt's a file that's considered a virus. {where}.\nOnly bring it back if you're sure it's a false alarm.",
+            "Restore?",
+            f"{src}\n\nClamAV flagged this file as a threat. It will be restored {where}\n"
+            "Restore only if you are sure this is a false positive.",
         ):
             return
         if back:

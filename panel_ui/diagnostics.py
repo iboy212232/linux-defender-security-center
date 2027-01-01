@@ -45,7 +45,7 @@ def monitor_details(path, invocation):
 
 def monitor_text(path, now=None, *, validated=None):
     """Stan nowego monitora (etap 7). Plik zapisuje experimental.monitor.write_status."""
-    invalid = "nieczytelny stan"
+    invalid = "unreadable state"
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
         try:
@@ -110,7 +110,7 @@ def monitor_text(path, now=None, *, validated=None):
         validated.update(data, stale=age > 60, age=age)
     parts = []
     if data.get("aborted"):
-        parts.append(f"detained after error ({data.get('error', 'unknown')}) Security does not work")
+        parts.append(f"stopped after error ({data.get('error', 'unknown')}) Protection is inactive")
     elif not data["observing"]:
         return 'completed'
     elif age > 60:
@@ -152,7 +152,7 @@ def monitor_text(path, now=None, *, validated=None):
     if data.get("quarantine_failed"):
         parts.append(f"not brought into quarantine: {data['quarantine_failed']}")
     if data.get("assigned"):
-        parts.append(f"in the analysis: {data['assigned']}")
+        parts.append(f"being analyzed: {data['assigned']}")
     if data.get("pending"):
         parts.append(f"in line: {data['pending']}")
     if data.get("deferred"):
@@ -180,8 +180,8 @@ def scope_text(state, current, configured, digest, now=None):
                          + ", ".join(fallback[key] for key in state["missing_controllers"]))
         stamp = time.strftime("%H:%M:%S", time.localtime(state["time"]))
         age = int(state["age"])
-        lines.append(f'Report: {stamp} ({age} tho' + (", nieaktualny)" if state["stale"] else ")"))
-        lines.append(f"Queue: {state.get('pending', 0)}, in the analysis: {state.get('assigned', 0)} • files without verdict: {state.get('unresolved_scans', 0)}")
+        lines.append(f'Report: {stamp} ({age} s ago' + (", stale)" if state["stale"] else ")"))
+        lines.append(f"Queue: {state.get('pending', 0)}, being analyzed: {state.get('assigned', 0)} • files without verdict: {state.get('unresolved_scans', 0)}")
         if "exclusions" in state:
             lines.append(f"Exclusions loaded by the monitor: {state['exclusions']}")
         else:
@@ -189,7 +189,7 @@ def scope_text(state, current, configured, digest, now=None):
     if configured is None:
         lines.append('Exclusions in configuration: failed to read')
     else:
-        shown = ", ".join(configured[:10]) + (f' i {len(configured) - 10} more' if len(configured) > 10 else "")
+        shown = ", ".join(configured[:10]) + (f' and {len(configured) - 10} more' if len(configured) > 10 else "")
         lines.append(f"Exclusions in configuration: {shown or 'unknown'}")
         if current and state.get("exclusions_digest") and state["exclusions_digest"] != digest:
             lines.append('Changes in exclusion will start when the monitor is restarted.')
@@ -236,8 +236,8 @@ def monitor_summary(running, invocation, state, report, started=None, now=None):
         if state.get("aborted"):
             return 'Monitor stopped after error', Level.ERROR
         return 'Monitor disabled', Level.ERROR
-    if not state and report == "nieczytelny stan":
-        return 'Unreadable condition of monitor', Level.UNKNOWN
+    if not state and report == "unreadable state":
+        return 'Unreadable monitor state', Level.UNKNOWN
     if not invocation:
         return 'No monitor process identifier', Level.UNKNOWN
     if state.get("invocation") != invocation:
@@ -253,7 +253,7 @@ def monitor_summary(running, invocation, state, report, started=None, now=None):
     if state.get("events_lost"):
         problems.append('Monitor lost events')
     if state.get("aborted") or not state["observing"]:
-        problems.append('Inhibited observation')
+        problems.append('Monitoring stopped')
     if state["stale"]:
         problems.append('Monitor not responding')
     if state["coverage"] == "partial" or state.get("coverage_gaps"):
@@ -261,12 +261,12 @@ def monitor_summary(running, invocation, state, report, started=None, now=None):
     if state.get("engine_unreachable"):
         problems.append('Monitor engine not responding')
     if state.get("db_unknown") or "db_time" in state and time.time() - state["db_time"] > DB_STALE:
-        problems.append('Out of date monitor base')
+        problems.append('Monitor signature database is out of date')
     causes = state.get("unresolved_causes") or {}
     # Plik zmieniany w trakcie analizy wraca do kolejki przy kolejnym zapisie: opóźnienie, nie luka.
     changing = state.get("unresolved_scans") and set(causes) == {"changed"} and not state.get("limits_exceeded")
     if not changing and (state.get("unresolved_scans") or state.get("limits_exceeded")):
-        problems.append('No verdict scans')
+        problems.append('Scans without a verdict')
     registering = state["coverage"] == "registering"
     if problems:
         return " • ".join(problems + ['Recording of catalogues'] * registering), Level.ERROR

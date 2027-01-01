@@ -80,9 +80,9 @@ SelfCheck 0
                     if proc.poll() is not None:
                         log.seek(0)
                         detail = log.read().decode(errors="replace").strip()[-300:]
-                        raise OSError(f'An additional clamp has not been activated. {detail}')
+                        raise OSError(f'An additional clamd instance has not been activated. {detail}')
                     if time.monotonic() > deadline:
-                        raise TimeoutError('The extra clamp time has been exceeded')
+                        raise TimeoutError('The extra clamd instance time has been exceeded')
                     try:
                         with socket.socket(socket.AF_UNIX) as sock:
                             sock.settimeout(1)

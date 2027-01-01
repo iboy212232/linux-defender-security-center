@@ -289,7 +289,9 @@ class ScanHistory:
 
 
 def retry_summary(r):
-    return (f"Round {r['round']} (limit {r['seconds'] // 60} min per file) • time {r['duration']:.1f} s • sprawdzono {r['processed']}/{r['total']} • OK {r['clean']} • saved {r['saved']} • copies {r['copies']} • detection {r['found']} • limits {r['limited']} • errors {r['errors']}")
+    return (f"Round {r['round']} (limit {r['seconds'] // 60} min per file) • time {r['duration']:.1f} s "
+            f"• checked {r['processed']}/{r['total']} • OK {r['clean']} • saved {r['saved']} "
+            f"• copies {r['copies']} • detections {r['found']} • limits {r['limited']} • errors {r['errors']}")
 
 
 def performance_lines(data):
@@ -300,15 +302,15 @@ def performance_lines(data):
     count = cached + data["total"]
     lines = [
         f"Collecting the list: {data['list_seconds']:.2f} s • Scanning: {data['scan_seconds']:.2f} s (stages may overlap)",
-        f'Memory hits: {(cached + hits) / max(count, 1):.1%} Lists (i-Node: {cached}, SHA-256: {hits})',
+        f'Cache hits: {(cached + hits) / max(count, 1):.1%} of the list (inode: {cached}, SHA-256: {hits})',
     ]
     lines.extend(retry_summary(r) for r in data.get("retries", []))
     if data.get("volatile_skipped"):
-        lines.append('Caches of browsers and selected LevelDB bases were excluded.')
+        lines.append('Browser caches and selected LevelDB databases were excluded.')
     if data.get("socket_used"):
         lines.extend([
-            f"Nest failures with batch transition to clamdscan: {data['socket_failures']}",
-            f"Total time of tasks exceeding the slot limit: {data['limit_seconds']:.2f} s",
+            f"Socket failures with batch transition to clamdscan: {data['socket_failures']}",
+            f"Total time of tasks exceeding the analysis limit: {data['limit_seconds']:.2f} s",
         ])
     return lines
 
@@ -335,17 +337,17 @@ def report_text(data):
         f"Started: {data['started']}    Completed: {data['ended']}",
         f"Scope: {', '.join(data['roots'])}",
         f"Engine: {data['engine']}    Profile: {data['profile'] or '—'}",
-        f"Clamscan version: {data['version'] or 'no data'}",
+        f"ClamAV version: {data['version'] or 'no data'}",
         "",
-        f"Progress: {data['done']} / {data['total']} Detect files: {data['found']}",
+        f"Progress: {data['done']} / {data['total']} Detections: {data['found']}",
         f"Errors: {data['errors']}    No verdict: {data.get('limited', 0)}    No access: {data['denied']}    Other omissions: {data['omitted']}",
-        f"Active Time: {data['seconds']:.2f} s File size: {data['bytes']:,} B",
+        f"Active time: {data['seconds']:.2f} s File size: {data['bytes']:,} B",
         f"Mean: {data['average']:.1f} files/s    Maximum: {data['peak']:.1f} files/s",
         "", data["result"],
     ]
     lines.extend(performance_lines(data))
     if data.get("changed_details"):
-        lines.extend(["", 'Files that change when scanning', *data["changed_details"]])
+        lines.extend(["", 'Files changed during scanning', *data["changed_details"]])
     if data.get("retry_details"):
         lines.extend(["", 'Re-analysis • OK results', *data["retry_details"]])
     if data.get("slowest"):
@@ -353,11 +355,11 @@ def report_text(data):
     if data["detections"]:
         lines.extend(["", 'Detections', *data["detections"]])
     if reviewed_lines(data):
-        lines.extend(["", 'Verified False Alarms', *reviewed_lines(data)])
+        lines.extend(["", 'Verified false positives', *reviewed_lines(data)])
     if reviewed_lines(data, True):
-        lines.extend(["", 'Automatically verified false AI alarms', *reviewed_lines(data, True)])
+        lines.extend(["", 'Automatically verified AI false positives', *reviewed_lines(data, True)])
     if data.get("omissions"):
-        lines.extend(["", 'Other omissions of the path and causes', *omission_lines(data)])
+        lines.extend(["", 'Other omissions by path and reason', *omission_lines(data)])
     if data["messages"]:
         lines.extend(["", 'Scan messages', *data["messages"]])
     return "\n".join(lines) + "\n"
@@ -400,7 +402,7 @@ class HistoryPage(TabPage):
         top.addWidget(self.older)
         layout.addLayout(top)
         self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["Nr i data", 'Type of scan', 'Result', 'Files', 'Detections'])
+        self.table.setHorizontalHeaderLabels(["No. and date", 'Type of scan', 'Result', 'Files', 'Detections'])
         self.table.verticalHeader().hide()
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
@@ -412,7 +414,7 @@ class HistoryPage(TabPage):
         self.open_btn = QPushButton('See report')
         self.open_btn.setObjectName("primary")
         self.open_btn.clicked.connect(self.preview)
-        self.export_btn = QPushButton("Eksportuj…")
+        self.export_btn = QPushButton("Export…")
         self.export_btn.clicked.connect(self.export)
         self.remove_btn = QPushButton('Delete Entry')
         self.remove_btn.setObjectName("danger")
@@ -477,7 +479,7 @@ class HistoryPage(TabPage):
                                    "badgeOk" if status == 'Completed' else "badgeWarn"), 0, Qt.AlignmentFlag.AlignVCenter)
         body.addLayout(head)
         stats = QHBoxLayout()
-        for caption, value in (("Sprawdzono", f"{number(report['done'])} / {number(report['total'])}"),
+        for caption, value in (("Checked", f"{number(report['done'])} / {number(report['total'])}"),
                                ('Detections', report["found"]), ('No access', report["denied"]),
                                ('Time', duration_text(report["seconds"]))):
             box = QWidget()
@@ -501,12 +503,12 @@ class HistoryPage(TabPage):
         for line in performance_lines(report):
             body.addWidget(plain_label(line, "hint"))
         for heading, lines, folded in (('Detections', report["detections"], False),
-                                       ('Verified False Alarms', reviewed_lines(report), True),
-                                       ('Automatically verified false AI alarms', reviewed_lines(report, True), True),
-                                       ('Files that change when scanning', report.get("changed_details", []), True),
+                                       ('Verified false positives', reviewed_lines(report), True),
+                                       ('Automatically verified AI false positives', reviewed_lines(report, True), True),
+                                       ('Files changed during scanning', report.get("changed_details", []), True),
                                        ('Re-analysis • OK results', report.get("retry_details", []), True),
                                        ('Slowest files through the socket', slowest_lines(report), True),
-                                       ('Other omissions of the path and causes', omission_lines(report), True),
+                                       ('Other omissions by path and reason', omission_lines(report), True),
                                        ('Scan messages', report["messages"], True)):
             if not lines:
                 continue
@@ -521,7 +523,7 @@ class HistoryPage(TabPage):
             text.setVisible(not folded)
             body.addWidget(toggle)
             body.addWidget(text)
-        export = QPushButton("Eksportuj…")
+        export = QPushButton("Export…")
         export.clicked.connect(self.export)
         close = QPushButton('Close')
         close.setObjectName("primary")

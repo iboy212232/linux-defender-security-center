@@ -1,5 +1,5 @@
 Name:           clamav-panel
-Version:        0.2.0
+Version:        0.2.1
 Release:        1%{?dist}
 Summary:        Linux Defender Security Center
 License:        LicenseRef-Undeclared

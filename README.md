@@ -18,9 +18,9 @@ The installer checks dependencies and asks before installing missing packages th
 The release includes a DEB for Debian and Ubuntu and an RPM built for Fedora 45. Package availability and security policies vary by distribution. Verify the release's SHA-256 checksums before installing.
 
 ~~~bash
-sudo apt install ./clamav-panel_0.2.0_all.deb
+sudo apt install ./clamav-panel_0.2.1_all.deb
 # Fedora 45
-sudo dnf install ./clamav-panel-0.2.0-1.fc45.noarch.rpm
+sudo dnf install ./clamav-panel-0.2.1-1.fc45.noarch.rpm
 ~~~
 
 For Arch Linux, the source archive includes packaging/arch/PKGBUILD. Run makepkg -si in that directory as a normal user. The Arch recipe builds from the local source tree.
