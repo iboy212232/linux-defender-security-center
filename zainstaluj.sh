@@ -385,7 +385,13 @@ autostart() {
     fi
     case "${1:-}" in
     on)
-        [ -L "$LIB/current" ] || die "najpierw ./zainstaluj.sh install"
+        local unit_workdir='%h/.local/lib/clamav-panel/current'
+        if [[ -f $SRC/.system-package ]]; then
+            [[ $SRC == /usr/lib/clamav-panel ]] || die "nieprawidłowa ścieżka pakietu"
+            unit_workdir=$SRC
+        else
+            [ -L "$LIB/current" ] || die "najpierw ./zainstaluj.sh install"
+        fi
         mkdir -p "$(dirname "$UNIT_LINK")" "$(dirname "$PENDING")"
         echo on > "$PENDING"
         # Te same limity co uruchomienie z panelu. Bez --quarantine: kwarantanna wyłączona.
@@ -394,7 +400,7 @@ autostart() {
 Description=Monitor zapisów ClamAV w /home (panel bezpieczeństwa)
 
 [Service]
-WorkingDirectory=%h/.local/lib/clamav-panel/current
+WorkingDirectory=$unit_workdir
 ExecStart=/usr/bin/python3 -B -m experimental.runner --bind $UNIT
 Nice=10
 CPUQuota=50%
@@ -465,6 +471,9 @@ uninstall() {
 
 [[ $HOME == /* && $HOME != / ]] || die "nieprawidłowy katalog domowy"
 [[ ! -L $LIB ]] || die "katalog wersji jest dowiązaniem: $LIB"
+if [[ -f $SRC/.system-package && ${1:-install} != autostart ]]; then
+    die "Pakiet systemowy jest zarządzany przez menedżer pakietów. Dostępne: autostart on|off"
+fi
 case "${1:-install}" in
     check|install-deps) check_dependencies "$1" ;;
     install) install ;;

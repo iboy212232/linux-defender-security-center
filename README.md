@@ -39,6 +39,22 @@ kwarantanna, wykrycia, wykluczenia skanów ręcznych z kopiami zapasowymi i roll
 
 Kolejny kafelek to `add_tile(...)` w `Panel.__init__` plus odświeżanie jego tekstu w `refresh_summary`.
 
+## Pakiety systemowe
+
+W wydaniu dostępne są pakiety DEB dla Debian/Ubuntu oraz RPM zbudowany dla Fedory 45. Pakiety instalują panel w `/usr` i udostępniają go w menu aplikacji. Zależności i dostępność pakietów zależą od dystrybucji. Przed instalacją sprawdź sumy SHA-256 wydania.
+
+```bash
+sudo apt install ./clamav-panel_0.1.1_all.deb
+# Fedora 45
+sudo dnf install ./clamav-panel-0.1.1-1.fc45.noarch.rpm
+```
+
+Zainstalowany pakiet usuwa się przez `sudo apt remove clamav-panel` lub `sudo dnf remove clamav-panel`. Dane użytkownika i ustawienia pozostają w katalogu domowym. Przed usunięciem zatrzymaj monitor i wyłącz jego autostart w panelu. Nie uruchamiaj instalatora plikowego dla tej samej instalacji systemowej.
+
+Dla Arch Linux dostępny jest przepis `packaging/arch/PKGBUILD`. W rozpakowanym projekcie uruchom `makepkg -si` w katalogu `packaging/arch` jako zwykły użytkownik. Przepis buduje pakiet z lokalnych źródeł.
+
+Skrypty i specyfikacja do budowania pakietów są w `packaging/`. Polecenie `bash packaging/build.sh KATALOG_WYNIKOWY` wymaga narzędzi dpkg-deb i rpmbuild.
+
 ## Instalacja
 
 Sprawdź [wymagania](#wymagania). W katalogu projektu uruchom instalator jako zwykły użytkownik.
