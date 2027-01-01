@@ -1,5 +1,18 @@
 # Panel bezpieczeństwa
 
+Graficzny panel dla Linuksa do obsługi ClamAV oraz podglądu stanu ochrony, zapory i aktualizacji. Umożliwia skanowanie plików, przeglądanie raportów i zarządzanie ochroną w tle. Dodatkowa weryfikacja dzienników AI jest domyślnie wyłączona.
+
+## Szybki start
+
+Rozpakuj projekt, przejdź do jego katalogu i uruchom jako zwykły użytkownik:
+
+```bash
+./zainstaluj.sh check
+./zainstaluj.sh install
+```
+
+Instalator może poprosić o zgodę na doinstalowanie brakujących pakietów. Po instalacji uruchom `clamav-panel` z menu aplikacji lub z `~/.local/bin/clamav-panel`. Szczegóły zależności, odinstalowania i konfiguracji znajdziesz poniżej.
+
 Panel bezpieczeństwa dla Linuksa pokazuje stan ochrony w oknie i w zasobniku. W widoku „Przegląd” znajdziesz też ostatni ukończony skan i skrót do historii. W wąskim oknie menu zwija się do ikon. Po najechaniu na ikonę zobaczysz nazwę modułu.
 
 - **Trwa sprawdzanie** oznacza, że panel czeka na wyniki kontroli lub pierwszy raport monitora.
@@ -141,7 +154,7 @@ Panel odczytuje bieżący limit z clamd. Gdy zapisany profil i silnik mają ró�
 Jeśli OnAccessMaxThreads jest większe lub równe nowemu MaxThreads, panel obniża je do MaxThreads minus jeden. Przy zwiększaniu limitu wraca do wcześniejszego ustawienia, gdy jest już niższe od nowego limitu. Dla domyślnej wartości 5 oznacza to 1 wątek ochrony w tle przy limicie 2 i 3 wątki przy limicie 4. To może spowolnić obsługę plików podczas skanu. Konfiguracje z aktywnym Include wymagają ręcznej zmiany limitu.
 
 ## Pomijanie plików niezmienionych
-W **Ustawienia → Wydajność** opcja „Pomijaj pliki niezmienione od czystego skanu” jest domyślnie włączona. Pamięć zasila tylko metoda „Gniazdo Unix”: panel otwiera plik i przekazuje clamd deskryptor. Wynik OK trafia do `~/.local/state/clamav-panel/clean-cache.sqlite3` tylko wtedy, gdy urządzenie, i-węzeł, rozmiar, mtime i ctime tego deskryptora zgadzają się z listą plików przed analizą i po niej. clamdscan sam otwiera plik po ścieżce, więc jego wyników nie zapamiętujemy. Dlatego przy włączonej opcji tryb automatyczny wybiera gniazdo. Kolejny skan pomija plik o tych samych wartościach. Zmiana treści, uprawnień albo nazwy (ctime) lub podmiana pliku unieważnia dopasowanie po i-węźle. Wyniki wygasają po 10–14 dniach. Urządzenie i i-węzeł wyznaczają stały termin dla danego wpisu. Dotyczy to również wpisów sprzed aktualizacji.
+W **Ustawienia → Wydajność** opcja „Pomijaj pliki niezmienione od czystego skanu” jest domyślnie włączona. Pamięć podręczną wykorzystuje tylko metoda „Gniazdo Unix”: panel otwiera plik i przekazuje clamd deskryptor. Wynik OK trafia do `~/.local/state/clamav-panel/clean-cache.sqlite3` tylko wtedy, gdy urządzenie, i-węzeł, rozmiar, mtime i ctime tego deskryptora zgadzają się z listą plików przed analizą i po niej. clamdscan sam otwiera plik po ścieżce, więc jego wyników nie zapamiętujemy. Dlatego przy włączonej opcji tryb automatyczny wybiera gniazdo. Kolejny skan pomija plik o tych samych wartościach. Zmiana treści, uprawnień albo nazwy (ctime) lub podmiana pliku unieważnia dopasowanie po i-węźle. Wyniki wygasają po 10–14 dniach. Urządzenie i i-węzeł wyznaczają stały termin dla danego wpisu. Dotyczy to również wpisów sprzed aktualizacji.
 
 Gniazdo Unix może rozpoznać kopię po SHA-256. Panel oblicza skróty plików od 256 KiB dla rozszerzeń JAR, APK, MSI, EXE, ZIP i DLL oraz plików o rozmiarze znanym z pamięci skrótów. Czyta otwarty deskryptor i sprawdza jego tożsamość przed odczytem i po nim. Między skanami korzysta tylko ze skrótów powiązanych z ważnym wynikiem OK i tą samą wersją ClamAV oraz bazy zgłoszoną przez clamscan. Trafienie po SHA-256 liczy się do sprawdzonych plików, bez przedłużania ważności wyniku.
 
@@ -151,7 +164,7 @@ W ustawieniach wydajności można osobno wykluczyć cache Firefoksa, Chromium i 
 
 Każde wykrycie, plik bez werdyktu i błąd dostępu usuwa plik z pamięci, także przy wyłączonej opcji. Gdy usunięcie się nie uda, panel kasuje całą pamięć. Pamięć działa tylko na lokalnych dyskach (btrfs, ext4, xfs, f2fs, bcachefs). Nie używają jej nośniki wymienne, katalogi w `/run/media` i `/media`, systemy sieciowe ani FUSE. Na takich nośnikach czasy i i-węzły da się podrobić na innym komputerze. Pełny skan systemu, skan zmian i jednowątkowy clamscan nie korzystają z pamięci. Raport podaje liczbę pominiętych plików (`cached`), a skan, który pominął wszystkie pliki, kończy się stanem „Zakończono”.
 
-Pamięć ma uprawnienia 0600, ale proces działający na koncie użytkownika może ją zmienić, tak samo jak historię skanów. Gdy podejrzewasz infekcję, wyłącz opcję przed skanem.
+Plik pamięci podręcznej ma uprawnienia 0600, ale proces działający na koncie użytkownika może ją zmienić, tak samo jak historię skanów. Gdy podejrzewasz infekcję, wyłącz opcję przed skanem.
 
 ## Automatyczna ponowna analiza
 
