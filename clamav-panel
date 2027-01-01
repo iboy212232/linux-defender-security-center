@@ -56,10 +56,10 @@ from panel_ui.widgets import (PageStack, PanelTabs, TabPage, SpeedChart, add_fie
 
 QUARANTINE = "/var/quarantine"
 CONF, BACKUPS = linux.CONF, linux.BACKUPS
-# Trwała jednostka z „zainstaluj.sh autostart on”. Gdy istnieje, systemd-run z tą nazwą by się nie udał.
+# Trwała jednostka z „install.sh autostart on”. Gdy istnieje, systemd-run z tą nazwą by się nie udał.
 MONITOR_UNIT_FILE = Path.home() / ".config/systemd/user" / MONITOR_UNIT
 PANEL_AUTOSTART = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "autostart/clamav-panel-background.desktop"
-INSTALLER = Path(__file__).resolve().with_name("zainstaluj.sh")
+INSTALLER = Path(__file__).resolve().with_name("install.sh")
 ALERT_DIR = Path.home() / ".cache/clamav-panel/alerts"
 # Zainstalowana kopia panelu nie ma obok siebie katalogu experimental. Wtedy nowy monitor jest niedostępny.
 PROJECT = Path(os.environ.get("CLAMAV_PANEL_PROJECT") or Path(__file__).resolve().parent)

@@ -23,7 +23,7 @@ CONTROL
 dpkg-deb --root-owner-group --build "$tmp/deb" "$out/clamav-panel_${version}_all.deb"
 mkdir -p "$tmp/rpm/"{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
 mkdir "$tmp/clamav-panel-$version"
-cp -a "$src"/{clamav-panel,clamav-panel.desktop,zainstaluj.sh,README.md,panel_ui,experimental,packaging,docs} "$tmp/clamav-panel-$version/"
+cp -a "$src"/{clamav-panel,clamav-panel.desktop,install.sh,README.md,panel_ui,experimental,packaging,docs} "$tmp/clamav-panel-$version/"
 tar -C "$tmp" -czf "$tmp/rpm/SOURCES/clamav-panel-$version.tar.gz" "clamav-panel-$version"
 rpmbuild --define "_tmppath $tmp" --define "_topdir $tmp/rpm" -bb "$src/packaging/clamav-panel.spec"
 find "$tmp/rpm/RPMS" -name '*.rpm' -exec cp -t "$out" {} +

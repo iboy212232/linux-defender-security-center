@@ -9,8 +9,8 @@ A graphical panel for Linux to support ClamAV and preview security status, barri
 Unpack the project, go to its directory and run as a normal user:
 
 ```bash
-./zainstaluj.sh check
-./zainstaluj.sh install
+./install.sh check
+./install.sh install
 ```
 
 The installer may request permission to install missing packages. After installation run `clamav-panel` from the application menu or from `~/.local/bin/clamav-panel`. The details of the dependency, uninstalling and configuration can be found below.
@@ -61,17 +61,17 @@ Scripts and specifications for building packages are in `packaging/`. Command `b
 
 Check [requirements](#requirements). In the project directory, run the installer as an ordinary user.
 
-    ./zainstaluj.sh check  # check dependencies
-    ./zainstaluj.sh install-deps  # offer to install missing dependencies
-    ./zainstaluj.sh #  # install the panel
-    ./zainstaluj.sh uninstall  # remove the user installation, retaining data
-    ./zainstaluj.sh status  # inspect installed versions
-    ./zainstaluj.sh rollback  # restore the previous version
-    ./zainstaluj.sh autostart on|off  # manage user monitor autostart
+    ./install.sh check  # check dependencies
+    ./install.sh install-deps  # offer to install missing dependencies
+    ./install.sh #  # install the panel
+    ./install.sh uninstall  # remove the user installation, retaining data
+    ./install.sh status  # inspect installed versions
+    ./install.sh rollback  # restore the previous version
+    ./install.sh autostart on|off  # manage user monitor autostart
 
 In **Virus protection → Settings → Protection** select ♪ Run the whole panel in the background after logging in. From next login to desktop, the panel will start without window (`--background`). Open it from the application tray or menu. The option is disabled by default and works independently of the monitor's autostart.
 
-In **Virus protection → Settings → Protection** The monitor autostart line shows the state and the change button. Applies to the user monitor which, when logged in, works without automatic quarantine. Autostart can be turned on and off while the monitor is running. The change concerns the next login and does not interrupt the observation. Command `./zainstaluj.sh status` check the link in `default.target.wants`. That's how he shows `enabled` also when the current monitor running from the panel has systemd status `transient`.
+In **Virus protection → Settings → Protection** The monitor autostart line shows the state and the change button. Applies to the user monitor which, when logged in, works without automatic quarantine. Autostart can be turned on and off while the monitor is running. The change concerns the next login and does not interrupt the observation. Command `./install.sh status` check the link in `default.target.wants`. That's how he shows `enabled` also when the current monitor running from the panel has systemd status `transient`.
 
 Installed copy contains directories `panel_ui` and `experimental`, so does not depend on the work directory nor `CLAMAV_PANEL_PROJECT`.
 History, settings, alarm decisions and quarantine lie in `~/.local/share`, `~/.local/state`, `~/.cache` and `~/.config/clamav-panel` And they're not moved.
@@ -79,13 +79,13 @@ The operating monitor shall continue to use the version in which it was launched
 
 ### Repair and uninstalling
 
-Restart `./zainstaluj.sh` from unpacked project to fix program files, command and shortcut in menu. The script checks the check sum before re-use and before withdrawal of the update. When cleaning old versions only removes recognized installation files. Additional files and directories remain on the disk.
+Restart `./install.sh` from unpacked project to fix program files, command and shortcut in menu. The script checks the check sum before re-use and before withdrawal of the update. When cleaning old versions only removes recognized installation files. Additional files and directories remain on the disk.
 
-To remove the panel, keep the user monitor in it, close the panel from the tray and run `./zainstaluj.sh uninstall` in the project directory. The script removes the installed versions, shortcuts and autostart entries of the panel and monitor. Keeps settings, history, quarantine and alarm decisions. Does not remove ClamAV packages or change system services.
+To remove the panel, keep the user monitor in it, close the panel from the tray and run `./install.sh uninstall` in the project directory. The script removes the installed versions, shortcuts and autostart entries of the panel and monitor. Keeps settings, history, quarantine and alarm decisions. Does not remove ClamAV packages or change system services.
 
 ## Requirements
 
-Command `./zainstaluj.sh check` only checks the availability of tools and imports of Python modules. It does not check the status of the service or the actuality of the virus databases.
+Command `./install.sh check` only checks the availability of tools and imports of Python modules. It does not check the status of the service or the actuality of the virus databases.
 
 Installer selects package manager on the basis `/etc/os-release` or `/usr/lib/os-release`.
 
@@ -100,9 +100,9 @@ The panel selects an existing configuration file from the above paths, with prio
 
 APT, Zypper and backup command `pacman -Qu` they use local indexes. An outdated index may skip new releases. On Arch Linux Tool `checkupdates` from package `pacman-contrib` uses a separate base and requires `fakeroot`. When one of these tools is missing, the panel uses `pacman -Qu`. On openSUSE Tumbleweed panel hints `zypper dup`, and on Leap `zypper update`.
 
-Start `./zainstaluj.sh install` without `sudo`. Before installing the missing **required** script packages will display their list and ask for permission. Enter `tak` or `t`to run the package manager by `sudo` with automatic approval of the transaction. The system can ask for a password. Enter, refusal or non-response ignore the installation of packages. The script will recheck the dependencies and stop before saving the panel if the required tools are still missing.
+Start `./install.sh install` without `sudo`. Before installing the missing **required** script packages will display their list and ask for permission. Enter `tak` or `t`to run the package manager by `sudo` with automatic approval of the transaction. The system can ask for a password. Enter, refusal or non-response ignore the installation of packages. The script will recheck the dependencies and stop before saving the panel if the required tools are still missing.
 
-Command `./zainstaluj.sh install-deps` complements the relationship itself. He asks separately for packages required and optional. The availability of packages depends on the version of the system and on repositories. The installer shall not add repositories. With available `apt-cache` skips optional packages without a candidate in the local APT index. The lack of optional tools does not block installation of the panel.
+Command `./install.sh install-deps` complements the relationship itself. He asks separately for packages required and optional. The availability of packages depends on the version of the system and on repositories. The installer shall not add repositories. With available `apt-cache` skips optional packages without a candidate in the local APT index. The lack of optional tools does not block installation of the panel.
 
 Bash, Python 3.10 or later with sqlite3 and PyQt6 (including QtSvg and QtNetwork) are required to run and basic scanning, `clamscan`, `nice`, `ionice` and standard system tools.
 
@@ -117,7 +117,7 @@ you have to have set separately, the panel does not create them (except multifac
 
 ### Check after installation
 
-Execute `./zainstaluj.sh status`, then `~/.local/bin/clamav-panel --selftest`. The test activates the interface and reads local statuses. Version without running display server requires `QT_QPA_PLATFORM=offscreen`. A local ClamAV signature database is needed for scanning.
+Execute `./install.sh status`, then `~/.local/bin/clamav-panel --selftest`. The test activates the interface and reads local statuses. Version without running display server requires `QT_QPA_PLATFORM=offscreen`. A local ClamAV signature database is needed for scanning.
 
 When a panel cannot connect to a clamd socket, it uses manual scans `clamscan`. The user monitor requires systemd and cgroup v2 sessions. In order to limit the transfer, it also needs a local block device. AppArmor or SELinux policies may restrict access to private Clamd files. Network rule management concerns firewall and OpenSnitch. The panel does not change the configuration of UFW.
 

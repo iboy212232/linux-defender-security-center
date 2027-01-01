@@ -1,90 +1,77 @@
 # Linux Defender Security Center
 
-A graphical security center for Linux. It brings ClamAV scans, quarantine, protection status, firewall information and update checks into one desktop application. The panel runs in a graphical session and can optionally stay in the system tray.
+A desktop interface for ClamAV and common Linux security tools. Run scans, review detections, manage quarantine and check the status of your firewall, updates and system security from one window.
 
-See [the detailed reference](docs/REFERENCE.md) for additional configuration and behavior.\n\n## Quick start
+## Getting started
 
-For a source installation, unpack the project and run these commands as your normal user.
+From the unpacked source directory, run the installer as your regular user:
 
-~~~bash
-./zainstaluj.sh check
-./zainstaluj.sh install
-~~~
+```bash
+./install.sh check
+./install.sh install
+```
 
-The installer checks dependencies and asks before installing missing packages through the distribution's package manager. Start the application from the desktop menu or with ~/.local/bin/clamav-panel.
+The installer checks for missing dependencies and asks before installing system packages. If you prefer to review them separately, run `./install.sh install-deps` first. Once installed, open **Linux Defender Security Center** from the application menu or run `~/.local/bin/clamav-panel`.
 
-## System packages
+The user installer supports APT, DNF, Pacman and Zypper. Available packages depend on your distribution and enabled repositories. The installer does not add repositories or enable system protection on its own.
 
-The release includes a DEB for Debian and Ubuntu and an RPM built for Fedora 45. Package availability and security policies vary by distribution. Verify the release's SHA-256 checksums before installing.
+### System packages
 
-~~~bash
+Releases also include a DEB and a Fedora RPM. Check the release's `SHA256SUMS` before installing, then use your distribution's package manager. For example, for v0.2.1:
+
+```bash
 sudo apt install ./clamav-panel_0.2.1_all.deb
 # Fedora 45
 sudo dnf install ./clamav-panel-0.2.1-1.fc45.noarch.rpm
-~~~
+```
 
-For Arch Linux, the source archive includes packaging/arch/PKGBUILD. Run makepkg -si in that directory as a normal user. The Arch recipe builds from the local source tree.
+For Arch Linux, the source tree includes `packaging/arch/PKGBUILD`. Run `makepkg -si` from that directory as a regular user.
 
-Remove a system package with the distribution's package manager. Stop the user monitor and disable its autostart in the panel before removing the package. User settings, history and quarantine are retained. Avoid installing the same application both from a system package and with the user installer.
+Choose either the system package or the user installer. Before removing a system package, stop the user monitor and disable its autostart in the panel. Package removal retains your settings, scan history and quarantine.
+
+## What you can do
+
+- **Scan files.** Scan your home directory, the system or a selected folder. You can also drop files into the window. Results show skipped files, access errors and analysis limits.
+- **Review detections.** Browse scan history and quarantine. Restoring a system-quarantined file may add its SHA-256 to ClamAV's allow list and reload the daemon. Review the detection first. Permanent deletion cannot be undone.
+- **Check the system.** The overview brings together ClamAV, updates, firewall status, SELinux or AppArmor, disk usage and SSH activity. When information is unavailable, the panel reports that separately from a confirmed problem.
+- **Manage network rules.** Where firewalld and OpenSnitch are available, review their rules and listening TCP ports. Administrative changes use polkit. The panel does not manage UFW.
+
+### Monitoring and scheduling
+
+The optional user monitor watches new writes under `/home`. Autostart is off by default, and the monitor does not automatically quarantine files. The panel can also control the system `clamonacc` service when it is configured and supported by the kernel.
+
+Daily and weekly scans run while the panel is open. They do not wake the computer. USB scanning can be manual, prompt after connection or start automatically once a device is mounted.
+
+### Performance and privacy
+
+Settings → Performance contains scan profiles and benchmarks. Daemon-based scans can adjust concurrent tasks. The optional clean-file cache checks file identity and the engine and database versions before reusing a result. Disable it when investigating a suspected compromise.
+
+Local verification of known false positives in AI conversation logs is optional and disabled by default. It can suppress repeated notifications for supported records without changing ClamAV's verdict or quarantine decisions.
+
+Scan reports are stored under `~/.local/state/clamav-panel` and may contain file paths and error messages. Review exports before sharing them.
 
 ## Requirements
 
-Python 3.10 or newer, PyQt6 with QtSvg and QtNetwork, Bash, ClamAV's clamscan and standard Linux utilities are required. A local ClamAV signature database is needed for scanning. Additional functionality depends on the available services and tools.
+The panel needs Python 3.10 or newer, PyQt6 with QtSvg and QtNetwork, Bash, ClamAV's `clamscan` and standard Linux utilities. Scanning also requires a local ClamAV signature database.
 
-- clamd and clamdscan provide daemon-based scanning. Manual scans can fall back to clamscan.
-- systemd user services are used by the user monitor. A graphical polkit agent and pkexec are needed for administrative actions.
-- firewalld and OpenSnitch provide the network controls. SELinux or AppArmor status is detected from the system.
-- Qt's Wayland platform plugin is needed for a native Wayland session. The application respects QT_QPA_PLATFORM.
-- SMART checks require smartctl. SSH activity is read from the system journal when accessible.
-
-The installer supports APT, DNF, Pacman and Zypper. Optional packages are offered separately. Availability depends on enabled repositories. The installer does not add repositories or enable system protection automatically.
-
-## Features
-
-### Overview and protection
-
-The overview shows the latest scan and the state of ClamAV, the firewall, updates, SELinux or AppArmor, disk usage and SSH logins. Missing information is reported separately from a confirmed problem.
-
-The network view lists firewalld services and ports, OpenSnitch rules and listening TCP ports. Changes requiring administrator access use polkit. The panel does not manage UFW.
-
-### Scanning and quarantine
-
-Scan the home directory, the system, a selected folder or files dropped into the window. An incremental scan uses the last successful home or system scan as its reference. Access restrictions, skipped files and analysis limits are reported in the scan results.
-
-The scan view supports pausing and adjusting concurrent tasks when using clamd. Performance profiles and benchmarks are available in Settings → Performance. The Unix socket method passes open file descriptors to clamd. The optional clean-file cache checks file identity and the engine/database version before reusing a result. Disable caching when investigating a suspected compromise.
-
-Quarantine can be viewed and restored from the panel. Restoring a system-quarantined file may add its SHA-256 to ClamAV's allow list and reload the daemon. Review the detection before restoring a file. Permanent deletion cannot be undone.
-
-### Background monitoring and scheduling
-
-The optional user monitor observes new writes under /home. Its default autostart is disabled and it does not automatically quarantine files. The panel can also control the system clamonacc service where configured. System protection requires appropriate ClamAV configuration and kernel support.
-
-A schedule can run daily or weekly while the panel is running. It does not wake the computer. USB detection can prompt for a scan, start one automatically or leave scanning manual. Devices must already be mounted.
-
-### AI log verification
-
-Local verification of known false positives in AI conversation logs is disabled by default. Enable it in the protection settings if desired. The feature checks supported log records and the known signature before suppressing repeated notifications. It does not change ClamAV's verdict or quarantine decisions. Unknown or changed content remains subject to normal checks.
-
-### History and privacy
-
-Scan reports are stored locally under ~/.local/state/clamav-panel. Reports can include file paths and error messages. Review exports before sharing them. Settings and quarantine are stored in the user's configuration and data directories.
+Some features need additional tools. `clamd` and `clamdscan` provide daemon-based scanning, while manual scans can fall back to `clamscan`. The user monitor uses systemd user services. Administrative actions need `pkexec` and a graphical polkit agent. Native Wayland sessions need the Qt Wayland plugin, and SMART checks need `smartctl`. SSH activity is read from the system journal when accessible.
 
 ## Installer commands
 
-~~~bash
-./zainstaluj.sh check          # check dependencies
-./zainstaluj.sh install-deps   # offer to install missing dependencies
-./zainstaluj.sh status         # inspect the user installation
-./zainstaluj.sh rollback       # switch to the previous user-installed version
-./zainstaluj.sh autostart on    # enable the user monitor at login
-./zainstaluj.sh autostart off   # disable its autostart
-./zainstaluj.sh uninstall      # remove the user installation, retaining data
-~~~
+```bash
+./install.sh check           # check dependencies
+./install.sh install-deps    # offer to install missing dependencies
+./install.sh status          # inspect the user installation
+./install.sh rollback        # switch to the previous installed version
+./install.sh autostart on     # start the user monitor at login
+./install.sh autostart off    # disable monitor autostart
+./install.sh uninstall       # remove the user installation, retaining data
+```
 
-For an application startup check, run clamav-panel --selftest. A headless check needs QT_QPA_PLATFORM=offscreen. This check does not verify that system services are actively protecting files.
+For a startup check, run `clamav-panel --selftest`. On a headless system, set `QT_QPA_PLATFORM=offscreen`. This checks the interface and reads local status; it does not verify active system protection.
 
 ## Building packages
 
-Run bash packaging/build.sh OUTPUT_DIRECTORY from the source tree. Building requires dpkg-deb and rpmbuild. The RPM uses the local distribution's RPM macros, so build it on the target distribution. The DEB is intended for compatible Debian and Ubuntu releases with Python 3.10 or newer.
+Run `bash packaging/build.sh OUTPUT_DIRECTORY` from the source tree. You need `dpkg-deb` and `rpmbuild`. Build the RPM on the target distribution, since it uses that system's RPM macros.
 
-The project has no selected license yet.
+See [the reference guide](docs/REFERENCE.md) for configuration details. The project does not yet have a selected license.

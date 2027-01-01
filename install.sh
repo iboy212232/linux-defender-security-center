@@ -1,13 +1,13 @@
 #!/bin/bash
 # Instalacja panelu na koncie użytkownika, niezależna od katalogu roboczego. Bez roota.
 #
-#   ./zainstaluj.sh check         zależności, bez instalowania pakietów
-#   ./zainstaluj.sh uninstall     usuń program i autostart, zachowaj dane
-#   ./zainstaluj.sh install-deps  uzupełnij zależności po potwierdzeniu
-#   ./zainstaluj.sh [install]     kopia do ~/.local/lib/clamav-panel/<wersja>, przełączenie „current”
-#   ./zainstaluj.sh rollback      powrót do poprzedniej wersji („previous”)
-#   ./zainstaluj.sh status        wersje i kontrola sum kontrolnych bieżącej kopii
-#   ./zainstaluj.sh autostart on|off   trwała jednostka monitora użytkownika (domyślnie wyłączona)
+#   ./install.sh check         zależności, bez instalowania pakietów
+#   ./install.sh uninstall     usuń program i autostart, zachowaj dane
+#   ./install.sh install-deps  uzupełnij zależności po potwierdzeniu
+#   ./install.sh [install]     kopia do ~/.local/lib/clamav-panel/<wersja>, przełączenie „current”
+#   ./install.sh rollback      powrót do poprzedniej wersji („previous”)
+#   ./install.sh status        wersje i kontrola sum kontrolnych bieżącej kopii
+#   ./install.sh autostart on|off   trwała jednostka monitora użytkownika (domyślnie wyłączona)
 #
 # Historia, ustawienia, decyzje i kwarantanna (~/.local/share, ~/.local/state, ~/.cache, ~/.config/clamav-panel)
 # nie są dotykane.
@@ -31,9 +31,9 @@ UNIT_LINK="$HOME/.config/systemd/user/default.target.wants/$UNIT"
 # Zmiana zapisana na dysku, ale niepotwierdzona przez daemon-reload (on|off). Czyta go też panel.
 PENDING="$HOME/.config/clamav-panel/autostart-pending"
 SYSTEMCTL=${SYSTEMCTL:-systemctl}
-FILES=(clamav-panel clamav-panel.desktop zainstaluj.sh)
+FILES=(clamav-panel clamav-panel.desktop install.sh)
 
-die() { echo "zainstaluj.sh: $*" >&2; exit 1; }
+die() { echo "install.sh: $*" >&2; exit 1; }
 
 switch() {  # atomowa podmiana dowiązania $2 na cel $1
     ln -sfn "$1" "$LIB/.$2.new"
@@ -153,7 +153,7 @@ offer_packages() {
         t|tak|y|yes) ;;
         *) echo "Package installation skipped." >&2; return 1 ;;
     esac
-    sudo "${install_cmd[@]}" "${packages[@]}" || die "$manager did not complete installation. Check the message and rerun ./zainstaluj.sh check"
+    sudo "${install_cmd[@]}" "${packages[@]}" || die "$manager did not complete installation. Check the message and rerun ./install.sh check"
     hash -r
 }
 
@@ -224,11 +224,11 @@ check_dependencies() {
                 fi
             fi
         else
-            echo "Install optional packages with ./zainstaluj.sh install-deps" >&2
+            echo "Install optional packages with ./install.sh install-deps" >&2
         fi
     fi
     if (( ${#required_tools[@]} )); then
-        die "missing required dependencies: ${required_tools[*]}. Check PATH and the Python version or run ./zainstaluj.sh install-deps"
+        die "missing required dependencies: ${required_tools[*]}. Check PATH and the Python version or run ./install.sh install-deps"
     fi
     echo "Required dependencies are available."
 }
@@ -242,12 +242,12 @@ managed() {
     hash=$(sha256sum < "$dir/MANIFEST") || return 1
     [[ $dir == *-"${hash:0:12}" ]] &&
         grep -Eq '^[0-9a-f]{64}  \./clamav-panel$' "$dir/MANIFEST" &&
-        grep -Eq '^[0-9a-f]{64}  \./zainstaluj\.sh$' "$dir/MANIFEST"
+        grep -Eq '^[0-9a-f]{64}  \./(install|zainstaluj)\.sh$' "$dir/MANIFEST"
 }
 
 valid_version() {
     local dir="$LIB/$1"
-    [[ $1 != */* ]] && managed "$dir" && [[ -x $dir/clamav-panel && -x $dir/zainstaluj.sh ]] &&
+    [[ $1 != */* ]] && managed "$dir" && [[ -x $dir/clamav-panel && ( -x $dir/install.sh || -x $dir/zainstaluj.sh ) ]] &&
         (cd "$dir" && sha256sum --quiet --strict -c MANIFEST)
 }
 
@@ -255,7 +255,7 @@ valid_version() {
 remove_version() {
     local dir=$1 sum file
     while read -r sum file; do
-        [[ $file =~ ^\./(clamav-panel|clamav-panel\.desktop|zainstaluj\.sh|apps_baseline\.py|baseline\.py|(experimental|panel_ui)/[a-zA-Z0-9_]+\.py)$ ]] || continue
+        [[ $file =~ ^\./(clamav-panel|clamav-panel\.desktop|(install|zainstaluj)\.sh|apps_baseline\.py|baseline\.py|(experimental|panel_ui)/[a-zA-Z0-9_]+\.py)$ ]] || continue
         rm -f -- "$dir/$file"
     done < "$dir/MANIFEST"
     rm -f -- "$dir/MANIFEST"
@@ -302,7 +302,7 @@ install() {
     mkdir "$tmp/experimental" "$tmp/panel_ui"
     cp -- "$SRC"/panel_ui/*.py "$tmp/panel_ui/"
     cp -- "$SRC"/experimental/*.py "$tmp/experimental/"
-    chmod 0755 "$tmp/clamav-panel" "$tmp/zainstaluj.sh"
+    chmod 0755 "$tmp/clamav-panel" "$tmp/install.sh"
     (cd "$tmp" && find . -type f ! -name MANIFEST -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > MANIFEST)
     hash=$(sha256sum < "$tmp/MANIFEST")
     hash=${hash:0:12}
@@ -355,7 +355,7 @@ status() {
     [[ -x $BIN && -f $APP ]] || die "launchers missing, reinstall"
     echo "checksums: valid"
     if [ -f "$PENDING" ]; then
-        echo "autostart: waiting for systemd reload ($(cat "$PENDING")), retry: ./zainstaluj.sh autostart $(cat "$PENDING")"
+        echo "autostart: waiting for systemd reload ($(cat "$PENDING")), retry: ./install.sh autostart $(cat "$PENDING")"
     fi
     if [ -f "$UNIT_FILE" ] && [ -L "$UNIT_LINK" ] && [ "$UNIT_LINK" -ef "$UNIT_FILE" ]; then
         echo "autostart: enabled"
@@ -370,7 +370,7 @@ status() {
 
 reload() {  # zmiana na dysku obowiązuje dopiero po potwierdzeniu przez systemd
     "$SYSTEMCTL" --user daemon-reload ||
-        die "saved to disk, but systemd did not confirm daemon-reload. Retry: ./zainstaluj.sh autostart $1"
+        die "saved to disk, but systemd did not confirm daemon-reload. Retry: ./install.sh autostart $1"
     rm -f -- "$PENDING"
 }
 
@@ -390,7 +390,7 @@ autostart() {
             [[ $SRC == /usr/lib/clamav-panel ]] || die "invalid package path"
             unit_workdir=$SRC
         else
-            [ -L "$LIB/current" ] || die "run ./zainstaluj.sh install first"
+            [ -L "$LIB/current" ] || die "run ./install.sh install first"
         fi
         mkdir -p "$(dirname "$UNIT_LINK")" "$(dirname "$PENDING")"
         echo on > "$PENDING"
@@ -481,6 +481,6 @@ case "${1:-install}" in
     status) status ;;
     uninstall) uninstall ;;
     autostart) autostart "${2:-}" ;;
-    -h|--help|help) echo "Usage: ./zainstaluj.sh [check|install-deps|install|status|rollback|autostart on|off|uninstall]" ;;
+    -h|--help|help) echo "Usage: ./install.sh [check|install-deps|install|status|rollback|autostart on|off|uninstall]" ;;
     *) die "unknown command: $1" ;;
 esac

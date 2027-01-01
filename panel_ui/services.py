@@ -15,7 +15,7 @@ MONITOR_UNIT = "clamav-panel-monitor.service"
 def monitor_autostart(unit):
     """Stan trwałego wpisu, nawet kiedy systemd widzi jednostkę tymczasową.
 
-    Te same zasady co zainstaluj.sh: własne dowiązanie (../nazwa albo pełna ścieżka) z plikiem
+    Te same zasady co install.sh: własne dowiązanie (../nazwa albo pełna ścieżka) z plikiem
     jednostki = True; brak dowiązania = False; własne dowiązanie bez pliku = „broken”
     (instalator je naprawi lub usunie); obce dowiązanie albo inny plik = None (bez nadpisywania).
     """
@@ -32,7 +32,7 @@ def monitor_autostart(unit):
 
 
 def autostart_pending(unit):
-    """„on”/„off”, gdy zainstaluj.sh zapisał zmianę, ale daemon-reload jej nie potwierdził."""
+    """„on”/„off”, gdy install.sh zapisał zmianę, ale daemon-reload jej nie potwierdził."""
     try:
         value = (unit.parents[2] / "clamav-panel/autostart-pending").read_text().strip()
     except (OSError, UnicodeError):

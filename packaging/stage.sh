@@ -4,7 +4,7 @@ src=$(cd "$(dirname "$0")/.." && pwd)
 dest=${1:?Podaj katalog docelowy}
 lib="$dest/usr/lib/clamav-panel"
 install -d "$lib/panel_ui" "$lib/experimental" "$dest/usr/bin" "$dest/usr/share/applications" "$dest/usr/share/doc/clamav-panel"
-install -m 755 "$src/clamav-panel" "$src/zainstaluj.sh" "$lib/"
+install -m 755 "$src/clamav-panel" "$src/install.sh" "$lib/"
 install -m 644 "$src"/panel_ui/*.py "$lib/panel_ui/"
 install -m 644 "$src"/experimental/*.py "$lib/experimental/"
 : > "$lib/.system-package"
