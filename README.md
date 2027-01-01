@@ -77,7 +77,9 @@ Do uruchomienia i podstawowego skanowania wymagane są Bash, Python 3.10 lub now
 
 Do dodatkowych funkcji służą clamd (usługa `clamd@scan`, `clamav-daemon` lub `clamd`), clamdscan, freshclam, clamonacc (ochrona w tle), systemd, pkexec, setfacl, setpriv, flock, findmnt i lsblk.
 Do kafelka sieci: firewalld (`firewall-cmd`), opensnitch (usługa `opensnitch`, `opensnitch-ui`), `ss` (iproute).
-Do pozostałych kafelków: menedżer pakietów dystrybucji, `getenforce` dla SELinux, `smartctl` (smartmontools), `journalctl`.
+W sesji Wayland instalator sprawdza, czy Qt potrafi załadować wtyczkę wyświetlania. W Debianie i Ubuntu dostarcza ją `qt6-wayland`, w Fedorze 45 `qt6-qtbase-gui`, w Arch Linux `qt6-base`, a w openSUSE Tumbleweed `libQt6Gui6`. Panel preferuje Wayland i respektuje własne ustawienie `QT_QPA_PLATFORM`. Gdy dostępny jest również X11, brak wtyczki jest ostrzeżeniem, o ile nie wymuszono Waylanda.
+
+Pozostałe kafelki wykorzystują menedżer pakietów dystrybucji, pomocniczo `getenforce` dla SELinux, `smartctl` (smartmontools), `journalctl`.
 Kwarantanna systemowa obsługuje `/var/quarantine` i `/root/quarantine`. Przycisk **Wczytaj z uprawnieniami administratora** odczytuje nazwy plików z obu katalogów przez pkexec na żądanie. Zwykłe odświeżanie czyta tylko `/var/quarantine` z uprawnieniami użytkownika.
 Pliki ustawień systemowych (override clamonacc z --fdpass --move=/var/quarantine, wpisy OnAccess* w konfiguracji clamd)
 trzeba mieć ustawione osobno, panel ich nie tworzy (poza trybem wielowątkowym i wykluczeniami).
@@ -87,6 +89,12 @@ trzeba mieć ustawione osobno, panel ich nie tworzy (poza trybem wielowątkowym 
 Wykonaj `./zainstaluj.sh status`, a następnie `~/.local/bin/clamav-panel --selftest`. Test uruchamia interfejs i odczytuje lokalne statusy. Wersja bez działającego serwera wyświetlania wymaga `QT_QPA_PLATFORM=offscreen`. Do skanowania potrzebna jest lokalna baza sygnatur ClamAV.
 
 Gdy panel nie może połączyć się z gniazdem clamd, do skanów ręcznych używa `clamscan`. Monitor użytkownika wymaga sesji systemd i cgroup v2. Do limitowania transferu potrzebuje też lokalnego urządzenia blokowego. Polityki AppArmor lub SELinux mogą ograniczać dostęp prywatnego procesu clamd do plików. Zarządzanie regułami sieciowymi dotyczy firewalld i OpenSnitch. Panel nie zmienia konfiguracji UFW.
+
+### SELinux i AppArmor
+
+W trybie **Automatyczny** panel sprawdza, czy SELinux wymusza reguły i czy przełącznik `antivirus_can_scan_system` jest wyłączony. Jeśli oba warunki są spełnione, skan obejmujący katalog domowy lub jego część korzysta z lokalnego `clamscan` z uprawnieniami bieżącego użytkownika. Dotyczy to również skanu obejmującego całe `/home` lub `/`. Skan może potrwać dłużej. Ręczny wybór metody pozostaje w mocy. Odmowa odczytu przez systemowy `clamd` oznacza niepełny skan.
+
+Gdy w systemie jest profil AppArmor `/etc/apparmor.d/usr.sbin.clamd`, monitor i ponowne skanowanie wykorzystują prywatne katalogi robocze w `/tmp` z uprawnieniami `0700`. Na systemach z `/tmp` w pamięci RAM rozpakowanie dużych archiwów zwiększa zużycie pamięci. Raporty i kwarantanna pozostają w dotychczasowych lokalizacjach. Panel nie zmienia profili, trybu wymuszania ani przełączników SELinux.
 
 ## Przywracanie i fałszywe alarmy
 
@@ -229,7 +237,7 @@ Tryb adaptacyjny używa odczytów z /proc, /sys, loginctl i opcjonalnego gamemod
 
 Monitor użytkownika sprawdza kontrolery dostępne w sesji systemd. Przy pełnej delegacji prywatny silnik ma limit CPU 75%, pamięci 3 GiB oraz odczytu i zapisu odpowiednio 32 i 8 MiB/s. Bez kontrolera CPU lub I/O silnik zachowuje niski priorytet, bez sztywnego limitu dla danego zasobu. Jeśli brakuje kontrolera pamięci, limit 3 GiB dotyczy przestrzeni adresowej procesu. Szczegóły monitora pokazują te różnice. Panel nie zmienia systemowych zasad delegowania zasobów.
 
-Do operacji administracyjnych potrzebny jest działający agent polkit w sesji graficznej. Gdy nie pojawia się okno hasła, sprawdź agenta i uprawnienia konta. W openSUSE polecenie `pkexec` jest w pakiecie `pkexec`, a `lsblk` i `findmnt` w `util-linux-systemd`.
+Do operacji administracyjnych potrzebny jest działający agent polkit w sesji graficznej. Gdy nie pojawia się okno hasła, sprawdź agenta i uprawnienia konta. W sesjach Sway bez agenta pulpitu można użyć jednego zgodnego agenta, np. MATE (`mate-polkit` na Ubuntu 24.04). W testowej sesji Sway na Ubuntu samodzielny agent `policykit-1-gnome` przerywał pracę. Nie uruchamiaj drugiego agenta obok działającego agenta pulpitu. W openSUSE polecenie `pkexec` jest w pakiecie `pkexec`, a `lsblk` i `findmnt` w `util-linux-systemd`.
 
 Monitor podaje liczbę luk według przyczyny w bieżącej rejestracji katalogów. Rozróżnia odmowę dostępu, inne urządzenie, ścieżkę niebędącą katalogiem i błąd dowiązania. Liczniki nie zawierają ścieżek. Starsze wersje raportowały wyłącznie sumę, więc panel nie przypisuje im przyczyny.
 

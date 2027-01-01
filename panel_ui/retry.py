@@ -14,7 +14,7 @@ from pathlib import Path
 
 from PyQt6.QtCore import QThread
 
-from .linux import DATABASE, clamd_binary
+from .linux import DATABASE, clamd_binary, clamd_workdir
 from .scan import FileChanged, LimitExceeded, clean_cache, digest_fd, direct_scan, matches, prepare_cache, scan_identity
 
 
@@ -48,7 +48,7 @@ class Result:
 def engine(settings, stop):
     # Krótka ścieżka gniazda AF_UNIX, prywatny katalog i oddzielne miejsce na archiwa.
     with tempfile.TemporaryDirectory(prefix="clam-retry-", dir="/tmp") as tmp, \
-            tempfile.TemporaryDirectory(prefix="clam-unpack-", dir="/var/tmp") as unpack:
+            tempfile.TemporaryDirectory(prefix="clam-unpack-", dir=clamd_workdir("/var/tmp")) as unpack:
         address = str(Path(tmp) / "clamd.sock")
         conf = Path(tmp) / "clamd.conf"
         conf.write_text(f"""LocalSocket {address}

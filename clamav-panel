@@ -2063,6 +2063,11 @@ class Panel(QWidget):
         self.activateWindow()
 
     def shutdown(self):
+        # Przy kończeniu sesji okno agenta polkit może nadal czekać na odpowiedź.
+        # Zamknięcie QProcess nie może już aktualizować usuwanych widżetów.
+        for process in self.findChildren(QProcess):
+            if process.program() == "pkexec":
+                process.blockSignals(True)
         self.moved_search.shutdown(wait=False, cancel_futures=True)
         if self._journal_process is not None:
             proc, self._journal_process = self._journal_process, None
@@ -2447,7 +2452,7 @@ class Panel(QWidget):
         self.method = QComboBox()
         self.method.addItems(METHODS)
         self.method.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
-        self.method.setToolTip("Automatyczny wybiera szybszą metodę przy danym limicie. Bez pomiaru używa clamdscan.")
+        self.method.setToolTip("Automatyczny uwzględnia pomiary i ograniczenia dostępu clamd do katalogów domowych w SELinux.")
         self.method.activated.connect(lambda _: self.save_profile())
         self.settings_path = STATE.parent / "performance.json"
         self.skip_unchanged = QCheckBox("Pomijaj pliki niezmienione od czystego skanu (najwyżej 14 dni)")
@@ -2937,6 +2942,11 @@ class Panel(QWidget):
     def start_scan(self, label, roots, since=None, full=False, usb=None):
         if self.scanning():
             return
+        roots = list(map(str, roots))
+        local_home = (self.multithread and self.method.currentIndex() == 0
+                      and linux.restricted_home_scan(roots))
+        if local_home:
+            self.set_engine(False)
         self.plan.scan_usb.setEnabled(False)
         self.direct = self.multithread and self.selected_method() == 2
         self.pool = None
@@ -2963,7 +2973,7 @@ class Panel(QWidget):
                 self.direct = False
         self.scan_method = METHODS[2 if self.direct else 1] if self.multithread else "clamscan"
         self.scan_label, self.found, self.errors, self.fatal = label, 0, 0, None
-        self.roots = list(map(str, roots))
+        self.roots = roots
         self.incremental = since is not None
         self.scope_context = ""
         self.scan_mounts = usb or {}
@@ -2981,6 +2991,9 @@ class Panel(QWidget):
         if len(self.roots) > 3:
             summary += f" i jeszcze {len(self.roots) - 3}"
         self.scan_out.setPlainText(f"{label}: {summary}\nMetoda: {self.scan_method}\nWyszukiwanie plików…\n")
+        if local_home:
+            self.scan_out.appendPlainText("SELinux • antivirus_can_scan_system jest wyłączone. "
+                                          "Katalogi domowe skanuję lokalnie z uprawnieniami użytkownika.")
         for b in self.scan_buttons:
             b.setEnabled(False)
         self.bench_start.setEnabled(False)
@@ -3526,6 +3539,9 @@ class Panel(QWidget):
                     detail = proc.detail or (proc.errorString() if status != QProcess.ExitStatus.NormalExit
                                              else "Skaner nie podał przyczyny błędu.")
                     self.fatal = f"Skan niepełny ({cmd[0]}, kod {code}). {detail}"
+                    if cmd[0] == "clamdscan" and code == 2 and linux.restricted_home_scan(self.roots):
+                        self.fatal += (" SELinux może ograniczać dostęp systemowego clamd do katalogu domowego. "
+                                       "Wybierz metodę Automatyczny, aby użyć lokalnego clamscan.")
                 elif slot is not None:
                     if proc.completed != count:
                         self.fatal = f"Skan niepełny. Otrzymano wyniki dla {proc.completed} z {count} plików w partii."
@@ -4255,6 +4271,8 @@ if __name__ == "__main__":
         pass
     # Przy argv[0] "clamav-panel" (exec -a w ~/.local/bin) Python bierze za interpreter skrypt startowy z PATH.
     sys.executable = os.path.realpath("/proc/self/exe")
+    if os.environ.get("WAYLAND_DISPLAY") and os.environ.get("XDG_SESSION_TYPE") != "x11":
+        os.environ.setdefault("QT_QPA_PLATFORM", "wayland;xcb" if os.environ.get("DISPLAY") else "wayland")
     app = QApplication(sys.argv)
     # Bez tego Wayland dostaje app_id "python3": pasek zadań KDE nie łączy okna z plikiem .desktop.
     app.setDesktopFileName("clamav-panel")

@@ -9,7 +9,7 @@ def admin_error(code, message):
         return "Anulowano autoryzację."
     if code == 127:
         return ("Nie udało się wykonać polecenia przez pkexec. Sprawdź uprawnienia "
-                "i czy w sesji graficznej działa agent polkit.\n" + message.strip()).strip()
+                "i czy w sesji graficznej działa agent polkit zgodny z używanym pulpitem.\n" + message.strip()).strip()
     return message.strip()
 
 

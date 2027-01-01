@@ -72,6 +72,10 @@ detect_manager() {
 # Jedno narzędzie może wymagać kilku pakietów. Nazwy pochodzą tylko z tej tabeli.
 package_for() {
     case "$manager:$1" in
+        apt-get:QtWayland) echo qt6-wayland ;;
+        zypper:QtWayland) echo libQt6Gui6 ;;
+        dnf:QtWayland) echo qt6-qtbase-gui ;;
+        pacman:QtWayland) echo qt6-base ;;
         apt-get:PyQt6) echo python3-pyqt6 python3-pyqt6.qtsvg ;;
         apt-get:python3-libs) echo libpython3-stdlib ;;
         apt-get:clamd|apt-get:clamonacc) echo clamav-daemon ;;
@@ -168,6 +172,21 @@ detect_dependencies() {
         python3 -B -c 'from PyQt6 import QtCore, QtGui, QtWidgets, QtNetwork, QtSvg' 2>/dev/null || missing+=(PyQt6)
     else
         missing+=(python3-libs PyQt6)
+    fi
+    # W sesji bez XWaylanda brak wtyczki uniemożliwia uruchomienie okna.
+    if [[ -n ${WAYLAND_DISPLAY:-} || ${XDG_SESSION_TYPE:-} == wayland || ${QT_QPA_PLATFORM:-} == wayland* ]]; then
+        if ! python3 -B -c '
+from pathlib import Path
+from PyQt6.QtCore import QLibraryInfo, QPluginLoader
+plugins = Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.PluginsPath)) / "platforms"
+raise SystemExit(not any(QPluginLoader(str(p)).load() for p in plugins.glob("libqwayland*.so")))
+' 2>/dev/null; then
+            if [[ ${QT_QPA_PLATFORM:-} == wayland || ( -z ${DISPLAY:-} && -z ${QT_QPA_PLATFORM:-} ) ]]; then
+                missing+=(QtWayland)
+            else
+                optional+=(QtWayland)
+            fi
+        fi
     fi
     if [[ $manager == pacman ]]; then
         for cmd in checkupdates fakeroot; do

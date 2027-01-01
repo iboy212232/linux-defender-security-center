@@ -229,12 +229,10 @@ def main():
     signal.signal(signal.SIGINT, lambda *_: runner.stop.set())
     cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
-        # Katalog roboczy na dysku /home: limity I/O silnika dotyczą właściwego urządzenia.
-        # Pliki rozpakowane przez clamd też tutaj, nie w /dev/shm: tmpfs liczy się do MemoryMax silnika,
-        # a 2 wątki × MaxScanSize 1 GiB + baza w trakcie przeładowania (~2 GB) przekroczyłyby 3 GB.
-        with tempfile.TemporaryDirectory(prefix="monitor-", dir=cache) as temp:
+        # TemporaryDirectory tworzy prywatny katalog 0700 także na współdzielonym /tmp.
+        with tempfile.TemporaryDirectory(prefix="monitor-", dir=linux.clamd_workdir(cache)) as temp:
             with engine(Path(temp), temp, "AlertExceedsMax yes\n" + LIMITS, runtime="infinity",
-                        bind=args.bind) as (connector, group):
+                        bind=args.bind, io_root=cache) as (connector, group):
                 runner.scope["missing_controllers"] = [
                     key for key in ("cpu", "memory", "io") if not (group / f"{key}.max").is_file()
                 ]

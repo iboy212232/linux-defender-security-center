@@ -73,14 +73,19 @@ def option(key, default, path=CONF):
 
 DATABASE = option("DatabaseDirectory", "/var/lib/clamav")
 APPARMOR = Path("/sys/module/apparmor/parameters/enabled")
-USE_APPARMOR = not Path("/sys/fs/selinux/enforce").exists() and (
+SELINUX = Path("/sys/fs/selinux/enforce")
+USE_APPARMOR = not SELINUX.exists() and (
     APPARMOR.exists() or MANAGER in ("apt", "zypper"))
 MAC = "AppArmor" if USE_APPARMOR else "SELinux"
 
 
 def security_mode(run):
     if not USE_APPARMOR:
-        return run("getenforce") or "brak"
+        try:
+            value = SELINUX.read_text().strip()
+        except OSError:
+            return run("getenforce") or "brak"
+        return {"1": "Enforcing", "0": "Permissive"}.get(value, "brak")
     try:
         state = APPARMOR.read_text().strip()
         if state == "N":
@@ -90,3 +95,31 @@ def security_mode(run):
     except OSError:
         pass
     return "brak"
+
+
+def clamd_workdir(default):
+    # Profil clamd w Debianie i Ubuntu zezwala na zapis w /tmp, w HOME tylko na odczyt.
+    if USE_APPARMOR and Path("/etc/apparmor.d/usr.sbin.clamd").is_file():
+        try:
+            if APPARMOR.read_text().strip() == "N":
+                return default
+        except OSError:
+            pass
+        return "/tmp"
+    return default
+
+
+def restricted_home_scan(roots):
+    """Przy konserwatywnej polityce Fedory wybierz skaner z uprawnieniami użytkownika."""
+    try:
+        if SELINUX.read_text().strip() != "1":
+            return False
+        # Pierwsza wartość to bieżące ustawienie, druga to oczekująca zmiana.
+        flag = SELINUX.parent / "booleans/antivirus_can_scan_system"
+        if flag.read_text().split()[:1] != ["0"]:
+            return False
+    except OSError:
+        return False
+    homes = (Path("/home"), Path.home())
+    return any(path.is_relative_to(home) or home.is_relative_to(path)
+               for path in map(Path, roots) for home in homes)

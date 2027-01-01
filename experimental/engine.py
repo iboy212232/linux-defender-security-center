@@ -58,14 +58,15 @@ def limits(group, device, controllers):
 
 
 @contextmanager
-def engine(root, scratch, extra="", runtime="22min", bind=None, database=DATABASE):
+def engine(root, scratch, extra="", runtime="22min", bind=None, database=DATABASE, io_root=None):
     # user@.service często deleguje tylko cpu, memory i pids.
     manager = command("systemctl", "--user", "show", "-p", "ControlGroup", "--value")
     if not manager.startswith("/"):
         raise RuntimeError("Brak cgroup menedżera użytkownika")
     controllers = (Path("/sys/fs/cgroup") / manager.lstrip("/") / "cgroup.controllers").read_text().split()
     if "io" in controllers:
-        disk, device = disk_for(root)
+        # Limit dotyczy dysku z obserwowanymi plikami, nawet gdy gniazdo jest na tmpfs.
+        disk, device = disk_for(io_root or root)
     else:
         device = None
     unit = "clamav-lab-" + secrets.token_hex(6) + ".service"
