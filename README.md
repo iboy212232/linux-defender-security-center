@@ -74,4 +74,7 @@ For a startup check, run `clamav-panel --selftest`. On a headless system, set `Q
 
 From the source tree, run `bash packaging/build.sh OUTPUT_DIRECTORY`. The build needs `dpkg-deb` and `rpmbuild`. Build the RPM on the target distribution so it uses that system's RPM macros.
 
-See [the reference guide](docs/REFERENCE.md) for configuration details. This project uses [MITNC-1.1](LICENSE), the MIT + No Capture License. It permits commercial use subject to its exclusions for certain AI research and access practices. It is a source-available license and is not OSI-approved. See the [license project](https://github.com/the-shop/mitnc/tree/v1.1) for background.
+See [the reference guide](docs/REFERENCE.md) for configuration details. 
+
+License:
+This project uses [MITNC-1.1](LICENSE), the MIT + No Capture License. It permits commercial use subject to its exclusions for certain AI research and access practices. It is a source-available license and is not OSI-approved. See the [license project](https://github.com/the-shop/mitnc/tree/v1.1) for background.
